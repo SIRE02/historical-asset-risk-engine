@@ -29,7 +29,8 @@ EXPECTED_CSV_ARTIFACTS = {
     "rolling_correlation.csv",
     "rolling_volatility.png",
     "correlation_heatmap.png",
-    "return_distribution.png",
+    "return_kurtosis.png",
+    "return_skewness.png",
     "data_quality_report.json",
     "run_manifest.json",
 }

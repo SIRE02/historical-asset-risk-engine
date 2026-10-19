@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from pathlib import Path
 
 import matplotlib
@@ -13,6 +14,8 @@ import matplotlib.pyplot as plt
 import numpy as np
 import pandas as pd
 import seaborn as sns
+from matplotlib.axes import Axes
+from matplotlib.figure import Figure
 
 
 def plot_rolling_volatility(
@@ -75,49 +78,115 @@ def _gaussian_kde(values: np.ndarray, grid: np.ndarray) -> np.ndarray:
     return density / (len(values) * bandwidth * np.sqrt(2 * np.pi))
 
 
-def plot_return_distribution(
+def _standardized(returns: pd.Series) -> np.ndarray | None:
+    """Return values as standard deviations from the mean, or None if constant."""
+    values = returns.dropna().to_numpy(dtype=float)
+    spread = values.std(ddof=1) if len(values) > 1 else 0.0
+    if spread <= 0:
+        return None
+    return (values - values.mean()) / spread
+
+
+def _panel_grid(count: int) -> tuple[Figure, list[Axes]]:
+    """Create a two-column grid of panels, hiding any that are left unused."""
+    sns.set_theme(style="white", context="notebook")
+    columns = min(2, count)
+    rows = -(-count // columns)
+    figure, axes = plt.subplots(
+        rows, columns, figsize=(5.8 * columns, 4.2 * rows), squeeze=False
+    )
+    panels: list[Axes] = list(axes.ravel())
+    for axis in panels[count:]:
+        axis.set_visible(False)
+    return figure, panels[:count]
+
+
+def plot_return_kurtosis(
     log_returns: pd.DataFrame, return_summary: pd.DataFrame, output_path: Path
 ) -> None:
     """Save each asset's standardized return density against the normal curve.
 
     Returns are rescaled to standard deviations, so the two curves share a mean
-    and spread and differ only in shape. Skewness and excess kurtosis in the
-    panel titles are the ``return_summary.csv`` values.
+    and spread and differ only in shape. The excess kurtosis in each panel title
+    is the ``return_summary.csv`` value.
     """
-    sns.set_theme(style="white", context="notebook")
     tickers = list(log_returns.columns)
-    columns = min(2, len(tickers))
-    rows = -(-len(tickers) // columns)
-    figure, axes = plt.subplots(
-        rows, columns, figsize=(5.8 * columns, 4.2 * rows), squeeze=False
-    )
+    figure, panels = _panel_grid(len(tickers))
     grid = np.linspace(-5, 5, 801)
     normal = np.exp(-(grid**2) / 2) / np.sqrt(2 * np.pi)
-    for axis, ticker in zip(axes.ravel(), tickers, strict=False):
-        values = log_returns[ticker].dropna().to_numpy(dtype=float)
-        spread = values.std(ddof=1) if len(values) > 1 else 0.0
+    for axis, ticker in zip(panels, tickers, strict=True):
         axis.plot(grid, normal, color="#2f7fdc", linewidth=2, label="Normal")
         axis.fill_between(grid, normal, color="#2f7fdc", alpha=0.12)
-        if spread > 0:
-            density = _gaussian_kde((values - values.mean()) / spread, grid)
+        standardized = _standardized(log_returns[ticker])
+        if standardized is not None:
+            density = _gaussian_kde(standardized, grid)
             axis.plot(grid, density, color="#f26b38", linewidth=2, label="Actual")
             axis.fill_between(grid, density, color="#f26b38", alpha=0.12)
-        skew = return_summary.at[ticker, "sample_skewness"]
         kurtosis = return_summary.at[ticker, "sample_excess_kurtosis"]
-        axis.set_title(
-            f"{ticker}: skewness {skew:.2f}, excess kurtosis {kurtosis:.1f}",
-            weight="bold",
-            fontsize=11,
-        )
+        axis.set_title(f"{ticker}: excess kurtosis {kurtosis:.1f}", weight="bold")
         axis.set_xlim(-5, 5)
         axis.set_ylim(bottom=0)
         axis.set_yticks([])
         axis.set_xlabel("Daily log return (standard deviations)")
         axis.legend(frameon=False, loc="upper left")
         sns.despine(ax=axis, left=True)
-    for axis in axes.ravel()[len(tickers) :]:
-        axis.set_visible(False)
-    figure.suptitle("Return Distribution vs Normal", weight="bold")
+    figure.suptitle("Kurtosis: Return Distribution vs Normal", weight="bold")
+    figure.tight_layout()
+    figure.savefig(output_path, dpi=180, bbox_inches="tight")
+    plt.close(figure)
+
+
+def plot_return_skewness(
+    log_returns: pd.DataFrame, return_summary: pd.DataFrame, output_path: Path
+) -> None:
+    """Save each asset's share of days beyond a move, separately for down and up.
+
+    For a move of ``x`` standard deviations the chart shows the share of days
+    that fell by at least ``x`` against the share that rose by at least ``x``.
+    A symmetric distribution has equal curves; negative skew puts the down
+    curve above the up curve. The skewness in each panel title is the
+    ``return_summary.csv`` value.
+    """
+    tickers = list(log_returns.columns)
+    figure, panels = _panel_grid(len(tickers))
+    sizes = np.linspace(0, 5, 101)
+    normal = np.array([math.erfc(size / math.sqrt(2)) / 2 for size in sizes])
+    for axis, ticker in zip(panels, tickers, strict=True):
+        axis.plot(
+            sizes,
+            normal,
+            color="#888888",
+            linestyle="--",
+            linewidth=1.5,
+            label="Normal",
+        )
+        standardized = _standardized(log_returns[ticker])
+        if standardized is not None:
+            for sign, color, label in (
+                (-1, "#c0392b", "Down: fell by at least x"),
+                (1, "#2e7d32", "Up: rose by at least x"),
+            ):
+                share = np.array(
+                    [(sign * standardized >= size).mean() for size in sizes]
+                )
+                axis.plot(
+                    sizes,
+                    np.where(share > 0, share, np.nan),
+                    color=color,
+                    linewidth=2,
+                    label=label,
+                )
+        skew = return_summary.at[ticker, "sample_skewness"]
+        axis.set_title(f"{ticker}: skewness {skew:.2f}", weight="bold")
+        axis.set_yscale("log")
+        axis.set_ylim(1e-4, 1)
+        axis.set_xlim(0, 5)
+        axis.yaxis.set_major_formatter(lambda value, _position: f"{value:.2%}")
+        axis.set_xlabel("Daily move, x (standard deviations)")
+        axis.set_ylabel("Share of days")
+        axis.legend(frameon=False, loc="lower left", fontsize=9)
+        sns.despine(ax=axis)
+    figure.suptitle("Skewness: Down Moves vs Up Moves", weight="bold")
     figure.tight_layout()
     figure.savefig(output_path, dpi=180, bbox_inches="tight")
     plt.close(figure)
@@ -125,6 +194,7 @@ def plot_return_distribution(
 
 __all__ = [
     "plot_correlation_heatmap",
-    "plot_return_distribution",
+    "plot_return_kurtosis",
+    "plot_return_skewness",
     "plot_rolling_volatility",
 ]

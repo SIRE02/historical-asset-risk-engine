@@ -50,29 +50,59 @@ def _summary(tickers: list[str]) -> pd.DataFrame:
     )
 
 
-def test_return_distribution_draws_actual_and_normal_for_each_asset(
-    tmp_path: Path,
+@pytest.mark.parametrize("plot", ["plot_return_kurtosis", "plot_return_skewness"])
+def test_return_shape_charts_write_an_image_for_each_asset(
+    tmp_path: Path, plot: str
 ) -> None:
     rng = np.random.default_rng(7)
     returns = pd.DataFrame(
         rng.standard_t(4, size=(300, 3)) * 0.01, columns=["SPY", "QQQ", "TLT"]
     )
-    path = tmp_path / "return_distribution.png"
+    path = tmp_path / "chart.png"
 
-    visualizations.plot_return_distribution(returns, _summary(list(returns)), path)
+    getattr(visualizations, plot)(returns, _summary(list(returns)), path)
 
     assert path.stat().st_size > 0
 
 
-def test_return_distribution_skips_actual_curve_for_constant_returns(
-    tmp_path: Path,
+@pytest.mark.parametrize("plot", ["plot_return_kurtosis", "plot_return_skewness"])
+def test_return_shape_charts_tolerate_constant_returns(
+    tmp_path: Path, plot: str
 ) -> None:
     returns = pd.DataFrame({"SPY": [0.01] * 6, "QQQ": [0.0, 0.01, -0.01, 0.02, 0, 0]})
-    path = tmp_path / "return_distribution.png"
+    path = tmp_path / "chart.png"
 
-    visualizations.plot_return_distribution(returns, _summary(list(returns)), path)
+    getattr(visualizations, plot)(returns, _summary(list(returns)), path)
 
     assert path.stat().st_size > 0
+
+
+def test_negative_skew_puts_the_down_curve_above_the_up_curve(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    rng = np.random.default_rng(5)
+    daily = rng.normal(0, 0.01, size=4000)
+    daily[:200] -= 0.06  # a block of crash days gives the left tail
+    returns = pd.DataFrame({"SPY": daily})
+    captured: dict[str, object] = {}
+    original_subplots = visualizations.plt.subplots
+
+    def capture_subplots(*args: object, **kwargs: object) -> tuple[object, object]:
+        figure, axes = original_subplots(*args, **kwargs)
+        captured["axis"] = axes[0][0]
+        return figure, axes
+
+    monkeypatch.setattr(visualizations.plt, "subplots", capture_subplots)
+
+    visualizations.plot_return_skewness(
+        returns, _summary(["SPY"]), tmp_path / "skew.png"
+    )
+
+    lines = captured["axis"].lines  # normal, down, up
+    at_two = 40  # x = 2 standard deviations on the 0..5 grid
+    down = lines[1].get_ydata()[at_two]
+    up = np.nan_to_num(lines[2].get_ydata()[at_two])  # an empty tail is masked
+    assert down > 0.04 > up
 
 
 def test_return_distribution_is_standardized_to_unit_spread() -> None:

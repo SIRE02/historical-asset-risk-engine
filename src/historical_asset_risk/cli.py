@@ -63,7 +63,8 @@ from historical_asset_risk.tail_analytics import (
 )
 from historical_asset_risk.visualizations import (
     plot_correlation_heatmap,
-    plot_return_distribution,
+    plot_return_kurtosis,
+    plot_return_skewness,
     plot_rolling_volatility,
 )
 
@@ -388,7 +389,8 @@ def run_analysis(
         "rolling_correlation.csv",
         "rolling_volatility.png",
         "correlation_heatmap.png",
-        "return_distribution.png",
+        "return_kurtosis.png",
+        "return_skewness.png",
         "data_quality_report.json",
         "run_manifest.json",
     ]
@@ -434,8 +436,11 @@ def run_analysis(
             rolling, staging_dir / "rolling_volatility.png", config.rolling_window
         )
         plot_correlation_heatmap(correlations, staging_dir / "correlation_heatmap.png")
-        plot_return_distribution(
-            log_returns, return_summary, staging_dir / "return_distribution.png"
+        plot_return_kurtosis(
+            log_returns, return_summary, staging_dir / "return_kurtosis.png"
+        )
+        plot_return_skewness(
+            log_returns, return_summary, staging_dir / "return_skewness.png"
         )
         quality_report = dict(market_data.quality_report)
         if portfolio is not None:

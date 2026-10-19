@@ -8,9 +8,12 @@ but do not change the meaning of a frozen consumer artifact.
 
 ### Added
 
-- `return_distribution.png`: each asset's standardized daily log-return density
-  against a normal curve, titled with the sample skewness and excess kurtosis
-  from `return_summary.csv`. No frozen consumer file changes.
+- `return_kurtosis.png`: each asset's standardized daily log-return density
+  against a normal curve, titled with the excess kurtosis from
+  `return_summary.csv`.
+- `return_skewness.png`: the share of days that fell by at least `x` standard
+  deviations against the share that rose by at least `x`, titled with the
+  sample skewness. No frozen consumer file changes.
 
 ## 0.2.1
 

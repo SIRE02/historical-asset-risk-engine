@@ -110,13 +110,19 @@ annualized. Default quantiles are `0.05, 0.25, 0.75, 0.95` with `linear`
 interpolation. Supported alternatives are `lower`, `higher`, `midpoint`, and
 `nearest`. These descriptive quantiles do not define portfolio VaR.
 
-- **Artifacts:** `return_summary.csv`, and `return_distribution.png`, which
-  draws each asset's daily log returns against a normal curve. Returns are
-  standardized to mean 0 and standard deviation 1 (`ddof = 1`) so the curves
-  differ only in shape; the actual curve is a Gaussian kernel density with an
-  outlier-robust bandwidth. Panel titles show the `return_summary.csv`
-  skewness and excess kurtosis. The chart is descriptive and is not a fit or a
-  normality test.
+- **Artifacts:** `return_summary.csv`, plus two charts built from the same
+  daily log returns, each standardized to mean 0 and standard deviation 1
+  (`ddof = 1`). Panel titles show the `return_summary.csv` value.
+  - `return_kurtosis.png` draws each asset's density (a Gaussian kernel density
+    with an outlier-robust bandwidth) over a normal curve. The curves share a
+    mean and spread, so they differ only in shape: a taller peak and heavier
+    tails show excess kurtosis.
+  - `return_skewness.png` plots, on a log axis, the share of days that fell by
+    at least `x` standard deviations against the share that rose by at least
+    `x`, with the normal curve as reference. Equal curves mean no skew;
+    negative skew puts the down curve above the up curve.
+
+  Both are descriptive, not a fit or a normality test.
 
 ## Tests
 

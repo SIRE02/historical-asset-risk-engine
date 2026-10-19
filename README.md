@@ -220,7 +220,7 @@ reduction.
 | Purpose | Files |
 | --- | --- |
 | Validated prices | `adjusted_prices.csv` |
-| Returns | `simple_returns.csv`, `log_returns.csv`, `return_summary.csv`, `return_distribution.png` |
+| Returns | `simple_returns.csv`, `log_returns.csv`, `return_summary.csv`, `return_kurtosis.png`, `return_skewness.png` |
 | Volatility | `volatility_summary.csv`, `rolling_volatility.csv`, `rolling_volatility.png` |
 | Dependence | `covariance_matrix.csv`, `rolling_covariance.csv`, `correlation_matrix.csv`, `rolling_correlation.csv`, `correlation_heatmap.png` |
 | Reproducibility | `data_quality_report.json`, `run_manifest.json` |
