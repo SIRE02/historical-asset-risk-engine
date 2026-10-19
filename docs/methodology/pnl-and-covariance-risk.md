@@ -1,8 +1,9 @@
 # Portfolio P&L and simple-return covariance risk
 
-All estimators here consume a validated book and the `simple_returns` matrix. They are pure functions (`historical_asset_risk`
-public API); the CSV artifacts are optional and written only when a book is
-present. `simple_returns.csv` is never rewritten.
+The CLI composes the public pure calculation functions with a validated book
+and the `simple_returns` matrix. Portfolio CSV artifacts are written only when
+a book is present; the descriptive `simple_returns.csv` contract is unchanged.
+Source review: `0.2.1` / `6ed6b52`, 2026-10-19.
 
 ## Aligned simple returns
 
@@ -14,6 +15,11 @@ the adjusted-price session index.
 - **Fails on** a held instrument with no return column, a duplicate provider
   mapping, or a required id absent from the registry.
 - Extra market tickers not held by the book are ignored.
+- The direct alignment function requires non-empty held ids, unique ascending
+  return dates, finite held returns, and a preceding price-index entry for
+  every return. It recovers intervals from that index; it does not itself
+  verify that those entries are consecutive market sessions. The CLI owns
+  that calendar check.
 - **Artifact:** `portfolio_aligned_simple_returns.csv` (long form).
 
 ## Hypothetical historical P&L
@@ -30,7 +36,10 @@ hypothetical_loss[s | t] = -hypothetical_pnl[s | t]
 - Exposures are frozen at `t`; the return scenario spans historical interval
   `s`. This is current-portfolio historical simulation, never labeled realized
   performance. Cash has zero market return and is not in the P&L vector.
-- A cash-only book produces all-zero market P&L.
+- The direct `hypothetical_pnl` function can produce all-zero market P&L for
+  an empty exposure mapping and a return matrix with no instrument columns.
+  The CLI's snapshot validation requires a position, so cash-only CLI books
+  are not supported.
 - **Artifact:** `hypothetical_portfolio_pnl.csv` (frozen columns).
 
 ## Proxy realized P&L and realization identity
@@ -56,6 +65,15 @@ validates every history snapshot against the selected tickers, so an
 instrument the history holds but the run does not price fails the run with the
 instrument named.
 
+The direct function sorts history by date, rejects duplicate dates, and uses
+the supplied `next_session` callback. Its reduced exposure snapshots do not
+contain timestamps or base currency; callers must establish after-close
+availability and consistent book/currency/calendar before reducing them.
+The CLI validates snapshots individually but does not enforce all cross-book
+history consistency rules. Consequently a trailing/proxy series is not proof
+that every input exposure was known after close in a single currency; see
+[the portfolio boundary](portfolio-contract.md#exposure-history-boundary).
+
 - Adjusted total returns omit intraday position changes, fees, taxes,
   financing, and separately reconciled corporate-action cash flows. This is an
   educational outcome, not accounting P&L.
@@ -64,21 +82,35 @@ instrument named.
   `calculation_version`. A downstream forecasting engine joins its own
   predictions to these rows; HARE does not generate forecasts or run
   Kupiec / Christoffersen / pinball tests.
+- In CLI outputs, `data_snapshot_id` hashes provider/source, realized date
+  bounds, observation count, instrument order, and the aligned price-content
+  hash. `compute_data_snapshot_id` does not calculate the price hash itself;
+  a direct caller must supply it. The realization calculation version is
+  `historical-asset-risk/proxy-realization@1`. These metadata do not turn
+  proxy P&L into a complete accounting record.
 - **Artifacts:** `proxy_realized_portfolio_pnl.csv`, `risk_realizations.csv`
   (frozen columns).
 
 ## Simple-return covariance and companions
 
-`sample_simple_return_covariance` is the sample covariance (`ddof = 1`) of the
+`sample_simple_return_covariance` defaults to sample covariance (`ddof = 1`) of the
 aligned simple-return matrix. It is a **distinct artifact** from the
 descriptive log-return `covariance_matrix.csv`: different schema id, different units
 (`daily_simple_return_squared`).
+
+The CLI uses `ddof = 1`; direct callers may override its keyword parameter.
+The covariance calculation requires at least `ddof + 1` observations and
+finite values with unique instrument columns.
 
 - Sibling `simple_return_correlation` on the same sample; undefined for a
   constant series (fails rather than emitting NaN).
 - `simple_return_summary`: count, mean, std, min, max per instrument.
 - `compound_simple_returns`: `product(1 + r) - 1` over an explicit session
-  range - the multi-session shock helper the stress layer uses.
+  range, inclusive of both endpoints - the multi-session shock helper the
+  stress layer uses. It filters available return-end dates, rejects an empty
+  or non-finite selected sample, but does not require both requested endpoints
+  or every intervening session to exist. Callers must check range coverage;
+  a partially covered request currently compounds only the available rows.
 - No shrinkage, EWMA, GARCH, or DCC. Sigma is never annualized or projected
   silently. A singular / ill-conditioned matrix is flagged, not repaired.
 - **Artifacts:** `portfolio_simple_return_covariance.csv`,
@@ -127,11 +159,23 @@ percentage_component[i]     = component_volatility[i] / portfolio_volatility
   volatility estimators.
 - Annualized volatility is a labeled square-root-of-time approximation.
 - Gross concentration summary: gross weight, Herfindahl, effective names. No
-  optimizer.
+  optimizer. With `g = sum(abs(w))`, the Herfindahl measure is
+  `sum((abs(w[i]) / g)^2)` and effective names is its reciprocal; both are
+  zero when `g` is zero. Cash is outside this instrument concentration vector.
+- The direct risk function aligns weights/exposures to exactly the covariance
+  ids and checks finite inputs. It does not establish
+  `currency_exposure[i] = portfolio_value * weight[i]`; the CLI obtains both
+  vectors from the same valuation to ensure that relationship.
 - **Artifacts:** `portfolio_risk_summary.csv`,
   `portfolio_risk_contributions.csv`, `portfolio_concentration_summary.csv`.
 
 ## Tests
+
+Source: [`pnl.py`](../../src/historical_asset_risk/pnl.py),
+[`portfolio_risk.py`](../../src/historical_asset_risk/portfolio_risk.py),
+[`portfolio_analytics.py`](../../src/historical_asset_risk/portfolio_analytics.py),
+and the column contracts in
+[`contracts.py`](../../src/historical_asset_risk/contracts.py).
 
 `tests/test_pnl.py`, `tests/test_portfolio_risk.py`,
 `tests/test_portfolio_analytics_cli.py`,
