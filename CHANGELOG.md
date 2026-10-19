@@ -4,6 +4,14 @@ All notable changes to `historical-asset-risk-engine`. The project uses
 semantic versioning; while the version is `0.x`, minor bumps may add contracts
 but do not change the meaning of a frozen consumer artifact.
 
+## Unreleased
+
+### Added
+
+- `return_distribution.png`: each asset's standardized daily log-return density
+  against a normal curve, titled with the sample skewness and excess kurtosis
+  from `return_summary.csv`. No frozen consumer file changes.
+
 ## 0.2.1
 
 Correctness fixes. No frozen consumer file changes columns, units, schema id,

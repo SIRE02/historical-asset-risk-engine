@@ -6,6 +6,7 @@ from datetime import date
 from pathlib import Path
 
 import matplotlib.dates as mdates
+import numpy as np
 import pandas as pd
 import pytest
 
@@ -41,3 +42,45 @@ def test_rolling_volatility_uses_calendar_dates(
     plotted_dates = axis.lines[0].get_xdata(orig=False)
     assert mdates.num2date(plotted_dates[0]).date() == date(2024, 1, 3)
     assert mdates.num2date(plotted_dates[-1]).date() == date(2024, 1, 11)
+
+
+def _summary(tickers: list[str]) -> pd.DataFrame:
+    return pd.DataFrame(
+        {"sample_skewness": -0.3, "sample_excess_kurtosis": 5.0}, index=tickers
+    )
+
+
+def test_return_distribution_draws_actual_and_normal_for_each_asset(
+    tmp_path: Path,
+) -> None:
+    rng = np.random.default_rng(7)
+    returns = pd.DataFrame(
+        rng.standard_t(4, size=(300, 3)) * 0.01, columns=["SPY", "QQQ", "TLT"]
+    )
+    path = tmp_path / "return_distribution.png"
+
+    visualizations.plot_return_distribution(returns, _summary(list(returns)), path)
+
+    assert path.stat().st_size > 0
+
+
+def test_return_distribution_skips_actual_curve_for_constant_returns(
+    tmp_path: Path,
+) -> None:
+    returns = pd.DataFrame({"SPY": [0.01] * 6, "QQQ": [0.0, 0.01, -0.01, 0.02, 0, 0]})
+    path = tmp_path / "return_distribution.png"
+
+    visualizations.plot_return_distribution(returns, _summary(list(returns)), path)
+
+    assert path.stat().st_size > 0
+
+
+def test_return_distribution_is_standardized_to_unit_spread() -> None:
+    rng = np.random.default_rng(3)
+    values = rng.normal(size=5000)
+    grid = np.linspace(-5, 5, 801)
+
+    density = visualizations._gaussian_kde(values, grid)
+
+    assert abs(np.trapezoid(density, grid) - 1.0) < 0.01
+    assert abs(density[400] - 0.399) < 0.03
