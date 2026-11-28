@@ -281,3 +281,62 @@ def test_data_snapshot_id_is_deterministic_and_content_sensitive() -> None:
     # Same source, dates, count and tickers, but a revised price.
     revised = dict(base, price_content_hash="sha256:" + "1" * 64)
     assert compute_data_snapshot_id(base) != compute_data_snapshot_id(revised)
+
+
+def test_pnl_alignment_normalizes_tickers_and_rejects_bad_indices_and_non_finite() -> (
+    None
+):
+    from historical_asset_risk.pnl import map_provider_tickers_to_instrument_ids
+
+    # Duplicate instrument_id in registry must fail instead of silently overwriting.
+    dup = [_instrument("US_SPY", "SPY"), _instrument("US_SPY", "SPY2")]
+    with pytest.raises(PortfolioReturnAlignmentError, match="Duplicate instrument_id"):
+        map_provider_tickers_to_instrument_ids(
+            dup, ["SPY", "SPY2"], required_instrument_ids=["US_SPY"]
+        )
+
+    # Lowercase / whitespace-padded ticker columns align cleanly without KeyError.
+    returns = pd.DataFrame(
+        {" spy ": [0.01, -0.02], "qqq": [0.02, 0.01]},
+        index=pd.DatetimeIndex(["2024-01-03", "2024-01-04"]),
+    )
+    aligned = align_portfolio_simple_returns(
+        returns,
+        [_instrument("US_SPY", "SPY"), _instrument("US_QQQ", "QQQ")],
+        held_instrument_ids=["US_SPY", "US_QQQ"],
+        price_index=pd.DatetimeIndex(["2024-01-02", "2024-01-03", "2024-01-04"]),
+        market_calendar_id="XNYS",
+        data_snapshot_id="data_test",
+    )
+    assert aligned.matrix.loc[pd.Timestamp("2024-01-03"), "US_SPY"] == pytest.approx(
+        0.01
+    )
+
+    # Descending or duplicate price_index must be rejected.
+    with pytest.raises(
+        PortfolioReturnAlignmentError, match="valid, unique, and ascending"
+    ):
+        align_portfolio_simple_returns(
+            returns,
+            [_instrument("US_SPY", "SPY")],
+            held_instrument_ids=["US_SPY"],
+            price_index=pd.DatetimeIndex(["2024-01-04", "2024-01-03", "2024-01-02"]),
+            market_calendar_id="XNYS",
+            data_snapshot_id="data_test",
+        )
+
+    # Non-finite returns and non-finite exposures must fail explicitly.
+    bad_returns = pd.DataFrame(
+        {"US_SPY": [0.01, float("nan")]},
+        index=pd.DatetimeIndex(["2024-01-03", "2024-01-04"]),
+    )
+    with pytest.raises(PortfolioReturnAlignmentError, match="non-finite"):
+        hypothetical_pnl({"US_SPY": 100.0}, bad_returns)
+
+    calendar = resolve_market_calendar("XNYS")
+    with pytest.raises(PortfolioReturnAlignmentError, match="not finite"):
+        proxy_realized_pnl(
+            [_proxy_snapshot("2024-01-02", {"US_SPY": float("nan")})],
+            aligned,
+            next_session=calendar.next_session,
+        )

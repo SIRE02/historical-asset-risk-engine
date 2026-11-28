@@ -366,7 +366,12 @@ def _trailing_tail_risk(
         "manifest": {
             "status": "computed",
             "window": window if window is not None else "trailing_to_date",
-            "keyed_by": ["as_of_date", "exposure_snapshot_id", "window", "confidence"],
+            "keyed_by": [
+                "as_of_date",
+                "exposure_snapshot_id",
+                "window",
+                "confidence_level",
+            ],
             "record_count": len(rows),
             "not_a_forecast_store": True,
         },

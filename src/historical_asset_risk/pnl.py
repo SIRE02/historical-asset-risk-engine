@@ -100,6 +100,10 @@ def map_provider_tickers_to_instrument_ids(
     instrument_by_id: dict[str, Instrument] = {}
     ticker_to_id: dict[str, str] = {}
     for instrument in instruments:
+        if instrument.instrument_id in instrument_by_id:
+            raise PortfolioReturnAlignmentError(
+                f"Duplicate instrument_id {instrument.instrument_id!r} in registry."
+            )
         instrument_by_id[instrument.instrument_id] = instrument
         ticker = str(instrument.provider_ticker).strip().upper()
         existing = ticker_to_id.get(ticker)
@@ -203,6 +207,9 @@ def align_portfolio_simple_returns(
         required_instrument_ids=ordered_ids,
     )
     id_to_ticker = {instrument_id: ticker for ticker, instrument_id in mapping.items()}
+    raw_column_by_ticker = {
+        str(column).strip().upper(): column for column in simple_returns.columns
+    }
 
     end_index = pd.DatetimeIndex(pd.to_datetime(simple_returns.index))
     if end_index.has_duplicates or not end_index.is_monotonic_increasing:
@@ -210,6 +217,14 @@ def align_portfolio_simple_returns(
             "Simple-return observation dates must be unique and ascending."
         )
     full_index = pd.DatetimeIndex(pd.to_datetime(list(price_index)))
+    if (
+        full_index.isna().any()
+        or full_index.has_duplicates
+        or not full_index.is_monotonic_increasing
+    ):
+        raise PortfolioReturnAlignmentError(
+            "Adjusted-price observation dates must be valid, unique, and ascending."
+        )
     position = {timestamp: order for order, timestamp in enumerate(full_index)}
     starts: list[pd.Timestamp] = []
     for period_end in end_index:
@@ -223,7 +238,8 @@ def align_portfolio_simple_returns(
 
     columns = {
         instrument_id: pd.to_numeric(
-            simple_returns[id_to_ticker[instrument_id]], errors="coerce"
+            simple_returns[raw_column_by_ticker[id_to_ticker[instrument_id]]],
+            errors="coerce",
         ).to_numpy(dtype=float)
         for instrument_id in ordered_ids
     }
@@ -306,6 +322,10 @@ def hypothetical_pnl(
     instrument_ids = [str(column) for column in matrix.columns]
     exposure_vector = _aligned_exposure_vector(currency_exposures, instrument_ids)
     values = matrix.to_numpy(dtype=float)
+    if not np.isfinite(values).all():
+        raise PortfolioReturnAlignmentError(
+            "Aligned simple returns contain missing or non-finite values."
+        )
     if instrument_ids:
         pnl = [float(value) for value in values @ np.asarray(exposure_vector)]
     else:
@@ -384,6 +404,11 @@ def proxy_realized_pnl(
             # target session cannot be resolved, let alone matched to a return.
             target_end = None
         exposures = dict(snap.currency_exposures)
+        for instrument_id, value in exposures.items():
+            if isinstance(value, bool) or not math.isfinite(float(value)):
+                raise PortfolioReturnAlignmentError(
+                    f"Currency exposure for {instrument_id!r} is not finite."
+                )
         missing_instruments = sorted(
             instrument_id
             for instrument_id in exposures
@@ -420,10 +445,16 @@ def proxy_realized_pnl(
             rows.append(row)
             continue
         target_row = matrix.loc[end_positions[target_end_ts]]
-        realized = math.fsum(
-            float(value) * float(target_row[instrument_id])
-            for instrument_id, value in exposures.items()
-        )
+        terms: list[float] = []
+        for instrument_id, value in exposures.items():
+            ret = float(target_row[instrument_id])
+            if not math.isfinite(ret):
+                raise PortfolioReturnAlignmentError(
+                    f"Target simple return for {instrument_id!r} on "
+                    f"{target_end_ts.date().isoformat()} is not finite."
+                )
+            terms.append(float(value) * ret)
+        realized = math.fsum(terms)
         row["proxy_realized_pnl"] = realized
         row["proxy_realized_loss"] = -realized
         rows.append(row)

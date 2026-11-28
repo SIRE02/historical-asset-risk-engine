@@ -9,6 +9,7 @@ owns those.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -348,7 +349,9 @@ def compute_portfolio_analytics(
             "observation_count": observation_count,
             "window": "full_aligned_sample",
             "market_calendar_id": cash.market_calendar_id,
-            "condition_number": risk.condition_number,
+            "condition_number": (
+                risk.condition_number if math.isfinite(risk.condition_number) else None
+            ),
             "warning": risk.warning,
             "shrinkage": "none",
             "annualized": False,

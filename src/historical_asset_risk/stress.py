@@ -86,11 +86,35 @@ def canonical_scenario_payload(
         "shocks": [
             {
                 "instrument_id": shock.instrument_id,
-                "simple_return_shock": shock.simple_return_shock,
+                "simple_return_shock": _normalized_shock_float(
+                    shock.simple_return_shock, scenario_id, shock.instrument_id
+                ),
             }
             for shock in sorted(shocks, key=lambda item: item.instrument_id)
         ],
     }
+
+
+def _normalized_shock_float(
+    raw_value: object, scenario_id: str, instrument_id: str
+) -> float:
+    if isinstance(raw_value, bool):
+        raise StressScenarioError(
+            f"Scenario {scenario_id!r} shock for {instrument_id!r} is not "
+            "a finite number."
+        )
+    try:
+        shock_value = float(raw_value)  # type: ignore[arg-type]
+    except (TypeError, ValueError) as exc:
+        raise StressScenarioError(
+            f"Scenario {scenario_id!r} shock for {instrument_id!r} is not "
+            "a finite number."
+        ) from exc
+    if not math.isfinite(shock_value):
+        raise StressScenarioError(
+            f"Scenario {scenario_id!r} shock for {instrument_id!r} is not finite."
+        )
+    return shock_value
 
 
 def scenario_content_hash(payload: Mapping[str, Any]) -> str:
@@ -117,7 +141,8 @@ def _parse_shocks(raw: Any, scenario_id: str) -> tuple[InstrumentShock, ...]:
             raise StressScenarioError(
                 f"Scenario {scenario_id!r} has a malformed shock entry."
             )
-        instrument_id = str(entry.get("instrument_id", "")).strip()
+        raw_id = entry.get("instrument_id")
+        instrument_id = raw_id.strip() if isinstance(raw_id, str) else ""
         if not instrument_id:
             raise StressScenarioError(
                 f"Scenario {scenario_id!r} has a shock with no instrument_id."
@@ -127,17 +152,14 @@ def _parse_shocks(raw: Any, scenario_id: str) -> tuple[InstrumentShock, ...]:
                 f"Scenario {scenario_id!r} shocks {instrument_id!r} more than once."
             )
         seen.add(instrument_id)
-        try:
-            shock_value = float(entry["simple_return_shock"])
-        except (KeyError, TypeError, ValueError) as exc:
+        if "simple_return_shock" not in entry:
             raise StressScenarioError(
                 f"Scenario {scenario_id!r} shock for {instrument_id!r} is not "
                 "a finite number."
-            ) from exc
-        if not math.isfinite(shock_value):
-            raise StressScenarioError(
-                f"Scenario {scenario_id!r} shock for {instrument_id!r} is not finite."
             )
+        shock_value = _normalized_shock_float(
+            entry["simple_return_shock"], scenario_id, instrument_id
+        )
         if shock_value < -1.0:
             raise StressScenarioError(
                 f"Scenario {scenario_id!r} shock for {instrument_id!r} is "
@@ -223,8 +245,10 @@ def load_stress_catalog(path: Path) -> tuple[StressScenario, ...]:
     for raw in raw_scenarios:
         if not isinstance(raw, dict):
             raise StressScenarioError("Each scenario must be a JSON object.")
-        scenario_id = str(raw.get("scenario_id", "")).strip()
-        scenario_version = str(raw.get("scenario_version", "")).strip()
+        raw_id = raw.get("scenario_id")
+        raw_version = raw.get("scenario_version")
+        scenario_id = raw_id.strip() if isinstance(raw_id, str) else ""
+        scenario_version = raw_version.strip() if isinstance(raw_version, str) else ""
         if not scenario_id or not scenario_version:
             raise StressScenarioError(
                 "Every scenario needs a scenario_id and scenario_version."
@@ -236,13 +260,26 @@ def load_stress_catalog(path: Path) -> tuple[StressScenario, ...]:
                 f"version {scenario_version!r}."
             )
         identities.add(identity)
-        kind = str(raw.get("kind", "")).strip().lower()
+        raw_kind = raw.get("kind")
+        kind = raw_kind.strip().lower() if isinstance(raw_kind, str) else ""
         if kind not in _SCENARIO_KINDS:
             raise StressScenarioError(
                 f"Scenario {scenario_id!r} kind must be 'historical' or 'hypothetical'."
             )
-        name = str(raw.get("name", "")).strip() or scenario_id
-        description = str(raw.get("description", "")).strip()
+        raw_name = raw.get("name")
+        if raw_name is not None and not isinstance(raw_name, str):
+            raise StressScenarioError(f"Scenario {scenario_id!r} name must be text.")
+        name = (
+            raw_name.strip()
+            if isinstance(raw_name, str) and raw_name.strip()
+            else scenario_id
+        )
+        raw_desc = raw.get("description")
+        if raw_desc is not None and not isinstance(raw_desc, str):
+            raise StressScenarioError(
+                f"Scenario {scenario_id!r} description must be text."
+            )
+        description = raw_desc.strip() if isinstance(raw_desc, str) else ""
         session_start, session_end = _parse_session_range(raw, scenario_id, kind)
         shocks = _parse_shocks(raw.get("shocks"), scenario_id)
 
@@ -257,7 +294,8 @@ def load_stress_catalog(path: Path) -> tuple[StressScenario, ...]:
             session_end=session_end,
         )
         expected_hash = scenario_content_hash(payload)
-        declared_hash = str(raw.get("content_hash", "")).strip()
+        raw_hash = raw.get("content_hash")
+        declared_hash = raw_hash.strip() if isinstance(raw_hash, str) else ""
         if not declared_hash:
             raise StressScenarioError(
                 f"Scenario {scenario_id!r} is missing content_hash."

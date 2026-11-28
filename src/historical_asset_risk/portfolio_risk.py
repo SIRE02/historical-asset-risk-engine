@@ -62,6 +62,8 @@ def sample_simple_return_covariance(
     matrix: pd.DataFrame, *, ddof: int = SAMPLE_DDOF
 ) -> pd.DataFrame:
     """Named sample covariance of aligned simple returns (``instrument_id``)."""
+    if isinstance(ddof, bool) or not isinstance(ddof, int) or ddof < 0:
+        raise PortfolioCovarianceError("ddof must be a non-negative integer.")
     instrument_ids, values = _ordered_matrix(matrix)
     observations = values.shape[0]
     if observations < ddof + 1:
@@ -102,6 +104,10 @@ def simple_return_correlation(matrix: pd.DataFrame) -> pd.DataFrame:
 def simple_return_summary(matrix: pd.DataFrame) -> pd.DataFrame:
     """Per-instrument count, mean, std, min, and max of aligned simple returns."""
     instrument_ids, values = _ordered_matrix(matrix)
+    if values.shape[0] < 2:
+        raise PortfolioCovarianceError(
+            "Simple-return summary needs at least 2 aligned observations."
+        )
     frame = pd.DataFrame(values, columns=instrument_ids)
     summary = pd.DataFrame(
         {
@@ -129,7 +135,15 @@ def compound_simple_returns(
     research panel.
     """
     instrument_ids = [str(column) for column in matrix.columns]
+    if len(set(instrument_ids)) != len(instrument_ids):
+        raise PortfolioReturnAlignmentError(
+            "The simple-return matrix has duplicate instrument columns."
+        )
     index = pd.DatetimeIndex(pd.to_datetime(matrix.index))
+    if index.isna().any() or index.has_duplicates or not index.is_monotonic_increasing:
+        raise PortfolioReturnAlignmentError(
+            "Simple-return observation dates must be valid, unique, and ascending."
+        )
     selected = matrix.copy()
     selected.index = index
     if start is not None:
