@@ -428,3 +428,20 @@ def test_cli_converts_expected_failures_to_exit_messages(
 
     with pytest.raises(SystemExit, match="Analysis failed: provider unavailable"):
         cli.main([])
+
+
+def test_cli_rejects_empty_output_dir_and_malformed_existing_manifest(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SystemExit, match="OUTPUT_DIR must not be empty"):
+        cli.main(["--output-dir", ""])
+
+    bad_dir = tmp_path / "bad_manifest"
+    bad_dir.mkdir()
+    (bad_dir / "run_manifest.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="expected a JSON object"):
+        cli._prevent_snapshot_overwrite(bad_dir, None)
+
+    (bad_dir / "run_manifest.json").write_text('{"portfolio": []}', encoding="utf-8")
+    with pytest.raises(ValueError, match="expected 'portfolio' to be a JSON object"):
+        cli._prevent_snapshot_overwrite(bad_dir, None)

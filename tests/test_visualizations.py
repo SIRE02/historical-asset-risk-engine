@@ -114,3 +114,26 @@ def test_return_distribution_is_standardized_to_unit_spread() -> None:
 
     assert abs(np.trapezoid(density, grid) - 1.0) < 0.01
     assert abs(density[400] - 0.399) < 0.03
+
+
+def test_visualizations_guard_empty_inputs_non_finite_and_zero_iqr(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(ValueError, match="empty"):
+        visualizations.plot_rolling_volatility(pd.DataFrame(), tmp_path / "v.png", 5)
+    with pytest.raises(ValueError, match="empty"):
+        visualizations.plot_correlation_heatmap(pd.DataFrame(), tmp_path / "c.png")
+    with pytest.raises(ValueError, match="At least one"):
+        visualizations.plot_return_kurtosis(
+            pd.DataFrame(), pd.DataFrame(), tmp_path / "k.png"
+        )
+
+    assert visualizations._standardized(pd.Series([1.0, float("inf"), 1.0])) is None
+
+    # Zero-IQR non-constant series falls back to unit std scale in Silverman's rule.
+    zero_iqr = np.array([0.0] * 80 + [-5.0, 5.0])
+    zero_iqr = (zero_iqr - zero_iqr.mean()) / zero_iqr.std(ddof=1)
+    grid = np.linspace(-5, 5, 801)
+    density = visualizations._gaussian_kde(zero_iqr, grid)
+    assert np.isfinite(density).all()
+    assert abs(np.trapezoid(density, grid) - 1.0) < 0.05

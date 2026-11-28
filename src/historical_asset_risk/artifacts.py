@@ -386,8 +386,19 @@ def _read_rows(
                 raise PortfolioSchemaError(
                     f"{path} contains unknown column(s): {', '.join(unknown)}."
                 )
-            rows = [dict(row) for row in reader]
-    except OSError as exc:
+            rows: list[dict[str, str]] = []
+            for row_number, row in enumerate(reader, start=2):
+                if None in row:
+                    raise PortfolioSchemaError(
+                        f"{path} row {row_number} has extra columns beyond the header."
+                    )
+                if any(value is None for value in row.values()):
+                    raise PortfolioSchemaError(
+                        f"{path} row {row_number} is missing column(s) declared "
+                        "in the header."
+                    )
+                rows.append(dict(row))
+    except (OSError, UnicodeDecodeError) as exc:
         raise PortfolioSchemaError(f"Could not read {path}: {exc}") from exc
     if not rows:
         raise PortfolioSchemaError(f"{path} contains no data rows.")
@@ -397,20 +408,26 @@ def _read_rows(
 def _text(
     row: Mapping[str, str], name: str, row_number: int, *, upper: bool = False
 ) -> str:
-    value = str(row.get(name, "")).strip()
+    raw = row.get(name)
+    value = raw.strip() if isinstance(raw, str) else ""
     if not value:
         raise PortfolioIdentifierError(f"Row {row_number}: {name} must be non-empty.")
     return value.upper() if upper else value
 
 
 def _date(row: Mapping[str, str], name: str, row_number: int) -> date:
-    raw = str(row.get(name, "")).strip()
+    raw_value = row.get(name)
+    raw = raw_value.strip() if isinstance(raw_value, str) else ""
     try:
         parsed = date.fromisoformat(raw)
     except ValueError as exc:
         raise PortfolioDateError(
             f"Row {row_number}: {name} must use YYYY-MM-DD format."
         ) from exc
+    if parsed.isoformat() != raw:
+        raise PortfolioDateError(
+            f"Row {row_number}: {name} must use YYYY-MM-DD format."
+        )
     return parsed
 
 
@@ -486,7 +503,12 @@ def read_positions(path: Path) -> tuple[Position, ...]:
     rows = _read_rows(path, POSITION_COLUMNS, POSITION_OPTIONAL_COLUMNS)
     result: list[Position] = []
     for row_number, row in enumerate(rows, start=2):
-        source_row_id = str(row.get("source_row_id", "")).strip() or None
+        raw_source_row_id = row.get("source_row_id")
+        source_row_id = (
+            raw_source_row_id.strip() or None
+            if isinstance(raw_source_row_id, str)
+            else None
+        )
         result.append(
             Position(
                 portfolio_snapshot_id=_text(row, "portfolio_snapshot_id", row_number),
@@ -669,10 +691,14 @@ def _manifest_artifact_declaration(
 ) -> tuple[str, str, str, dict[str, Any]]:
     try:
         manifest = json.loads(Path(manifest_path).read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ArtifactSchemaError(
             f"Could not read artifact manifest {manifest_path}: {exc}"
         ) from exc
+    if not isinstance(manifest, dict):
+        raise ArtifactSchemaError(
+            f"Artifact manifest {manifest_path} must be a JSON object."
+        )
     declarations = manifest.get("artifact_schemas")
     if not isinstance(declarations, dict):
         raise ArtifactSchemaError("Manifest is missing artifact_schemas.")
@@ -723,7 +749,12 @@ def load_artifact(path: Path, manifest_path: Path) -> pd.DataFrame:
     # fail the price hash on an untouched file; round-trip parsing is exact.
     try:
         frame = pd.read_csv(artifact_path, float_precision="round_trip")
-    except (OSError, pd.errors.ParserError) as exc:
+    except (
+        OSError,
+        UnicodeDecodeError,
+        pd.errors.EmptyDataError,
+        pd.errors.ParserError,
+    ) as exc:
         raise ArtifactSchemaError(f"Could not load {artifact_path}: {exc}") from exc
     if frame.empty:
         raise ArtifactSchemaError(f"{artifact_path.name} contains no rows.")
@@ -749,7 +780,12 @@ def load_artifact(path: Path, manifest_path: Path) -> pd.DataFrame:
             raise ArtifactSchemaError(
                 f"{artifact_path.name} is missing required 'date' column."
             )
-        expected_instruments = manifest.get("data_source", {}).get("instruments")
+        data_source = manifest.get("data_source")
+        if not isinstance(data_source, dict):
+            raise ArtifactSchemaError(
+                "Manifest is missing a valid data_source section."
+            )
+        expected_instruments = data_source.get("instruments")
         actual_instruments = [column for column in frame.columns if column != "date"]
         if expected_instruments != actual_instruments:
             raise ArtifactSchemaError(
@@ -788,8 +824,16 @@ def load_artifact(path: Path, manifest_path: Path) -> pd.DataFrame:
 
     portfolio_manifest = manifest.get("portfolio")
     if isinstance(portfolio_manifest, dict):
-        reconciliation = portfolio_manifest.get("reconciliation", {})
-        expected_ids = reconciliation.get("held_instrument_ids")
+        reconciliation = portfolio_manifest.get("reconciliation")
+        if reconciliation is not None and not isinstance(reconciliation, dict):
+            raise ArtifactSchemaError(
+                "Manifest portfolio reconciliation section is malformed."
+            )
+        expected_ids = (
+            reconciliation.get("held_instrument_ids")
+            if isinstance(reconciliation, dict)
+            else None
+        )
         if (
             artifact_path.name == "validated_instruments.csv"
             and frame["instrument_id"].tolist() != expected_ids
