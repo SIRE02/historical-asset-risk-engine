@@ -40,8 +40,54 @@ _FROZEN_CONSUMER_FILES = {
     ),
 }
 _FROZEN_JSON_FILES = {
-    "data_quality_report.json": "historical-asset-risk/data-quality-report",
-    "run_manifest.json": "historical-asset-risk/run-manifest",
+    "data_quality_report.json": (
+        "historical-asset-risk/data-quality-report",
+        "1.experimental",
+        "structured_counts_and_lineage",
+    ),
+    "run_manifest.json": (
+        "historical-asset-risk/run-manifest",
+        "1.experimental",
+        "structured_lineage",
+    ),
+}
+_FROZEN_MANIFEST_KEYS = {
+    "project",
+    "project_version",
+    "git_commit",
+    "git_worktree_dirty",
+    "execution_timestamp",
+    "configuration",
+    "estimation_conventions",
+    "data_source",
+    "dependency_versions",
+    "generated_artifacts",
+    "artifact_schemas",
+    "consumer_compatibility",
+}
+_FROZEN_QUALITY_KEYS = {
+    "requested_instruments",
+    "returned_instruments",
+    "source_row_count",
+    "invalid_date_count",
+    "duplicate_date_instrument_rows_removed",
+    "source_missing_adjusted_close_values",
+    "missing_adjusted_close_values",
+    "invalid_price_values_removed",
+    "union_date_count_before_alignment",
+    "common_date_count_after_alignment",
+    "common_history_rows_removed",
+    "first_common_date",
+    "last_common_date",
+    "instruments",
+}
+_FROZEN_QUALITY_INSTRUMENT_KEYS = {
+    "ticker",
+    "rows_after_date_filter",
+    "valid_observations_before_alignment",
+    "missing_values_before_alignment",
+    "valid_observations_after_alignment",
+    "common_history_reduction",
 }
 
 
@@ -93,11 +139,12 @@ def _returns_only_run(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
 
 def test_frozen_consumer_schema_identities_are_unchanged() -> None:
-    for name, (schema_id, version, units) in _FROZEN_CONSUMER_FILES.items():
+    for name, (schema_id, version, units) in {
+        **_FROZEN_CONSUMER_FILES,
+        **_FROZEN_JSON_FILES,
+    }.items():
         assert ARTIFACT_SCHEMAS[name] == (schema_id, version), name
         assert ARTIFACT_UNITS[name] == units, name
-    for name, schema_id in _FROZEN_JSON_FILES.items():
-        assert ARTIFACT_SCHEMAS[name][0] == schema_id, name
 
 
 def test_every_registered_artifact_has_a_version_and_units() -> None:
@@ -131,19 +178,29 @@ def test_returns_only_run_writes_the_frozen_set_without_a_book(
     )
 
     manifest = json.loads((output_dir / "run_manifest.json").read_text())
-    for key in (
-        "data_source",
-        "estimation_conventions",
-        "generated_artifacts",
-        "artifact_schemas",
-        "consumer_compatibility",
-    ):
-        assert key in manifest, key
+    assert _FROZEN_MANIFEST_KEYS <= set(manifest)
+    assert manifest["consumer_compatibility"]["fixture_identity"] == (
+        "phase3-downstream-consumer-v1"
+    )
+    assert manifest["consumer_compatibility"]["contract_status"] == "experimental"
+    for name, (schema_id, version, units) in {
+        **_FROZEN_CONSUMER_FILES,
+        **_FROZEN_JSON_FILES,
+    }.items():
+        assert manifest["artifact_schemas"][name] == {
+            "schema_id": schema_id,
+            "schema_version": version,
+            "units": units,
+        }, name
     assert "portfolio" not in manifest
     assert "portfolio_analytics" not in manifest
     assert "tail_analytics" not in manifest
 
     quality = json.loads((output_dir / "data_quality_report.json").read_text())
+    assert _FROZEN_QUALITY_KEYS <= set(quality)
+    assert quality["instruments"]
+    for entry in quality["instruments"]:
+        assert _FROZEN_QUALITY_INSTRUMENT_KEYS <= set(entry)
     assert "portfolio" not in quality
 
     for name in _FROZEN_CONSUMER_FILES:

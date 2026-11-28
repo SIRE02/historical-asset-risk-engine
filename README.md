@@ -282,13 +282,13 @@ named `instrument_id` simple-return shocks to the current book and writes
 
 ## Example results
 
-These illustrative figures are from an earlier `SPY` / `QQQ` / `TLT` / `GLD`
-run: 1,004 complete-case daily log returns covering January 5, 2021 through
-December 31, 2024, a 21-session trailing window, sample standard deviation
-(`ddof=1`), and square-root-of-time annualization with 252 observations per
-year. `config.example.toml` now uses a longer window; every run writes its own
-`rolling_volatility.png` and `correlation_heatmap.png` for current numbers.
-Results are historical descriptions, not forecasts.
+These figures come directly from `historical-asset-risk --config config.example.toml`:
+`SPY` / `QQQ` / `TLT` / `GLD` over 5,062 complete-case daily log returns (5,063
+aligned trading sessions from November 18, 2004 through December 31, 2024), a
+63-session trailing window, sample standard deviation (`ddof=1`), and
+square-root-of-time annualization with 252 observations per year. Every run
+writes its own `rolling_volatility.png` and `correlation_heatmap.png`. Results
+are historical descriptions, not forecasts.
 
 ![Rolling annualized volatility for SPY, QQQ, TLT, and GLD](assets/readme/rolling_volatility.png)
 
