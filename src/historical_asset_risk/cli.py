@@ -421,11 +421,13 @@ def run_analysis(
         prices.to_csv(staging_dir / "adjusted_prices.csv", index_label="date")
         simple_returns.to_csv(staging_dir / "simple_returns.csv", index_label="date")
         log_returns.to_csv(staging_dir / "log_returns.csv", index_label="date")
-        return_summary.to_csv(staging_dir / "return_summary.csv")
+        return_summary.to_csv(staging_dir / "return_summary.csv", index_label="ticker")
         vol_summary.to_csv(staging_dir / "volatility_summary.csv")
         rolling.to_csv(staging_dir / "rolling_volatility.csv", index_label="date")
-        covariances.to_csv(staging_dir / "covariance_matrix.csv")
-        correlations.to_csv(staging_dir / "correlation_matrix.csv")
+        covariances.to_csv(staging_dir / "covariance_matrix.csv", index_label="ticker")
+        correlations.to_csv(
+            staging_dir / "correlation_matrix.csv", index_label="ticker"
+        )
         rolling_covariances.to_csv(
             staging_dir / "rolling_covariance.csv", index_label=["date", "ticker"]
         )

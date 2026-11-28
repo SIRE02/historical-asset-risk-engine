@@ -89,10 +89,17 @@ def test_complete_csv_analysis_writes_reports_and_source_manifest(
     assert {path.name for path in output_dir.iterdir()} == EXPECTED_CSV_ARTIFACTS
     correlations = pd.read_csv(output_dir / "correlation_matrix.csv", index_col=0)
     assert list(correlations.columns) == list(prices.columns)
+    assert correlations.index.name == "ticker"
+    covariances = pd.read_csv(output_dir / "covariance_matrix.csv", index_col=0)
+    assert covariances.index.name == "ticker"
     manifest = json.loads((output_dir / "run_manifest.json").read_text())
     assert manifest["project"] == "historical-asset-risk-engine"
     assert manifest["project_version"] == __version__
     assert manifest["configuration"] == config.to_dict()
+    assert (
+        manifest["estimation_conventions"]["return_input"]["simple_returns"]
+        == "reported as a separate output only"
+    )
     assert manifest["data_source"]["provider"] == "csv"
     assert manifest["data_source"]["source"] == str(csv_path.resolve())
     assert manifest["data_source"]["observation_count"] == len(prices)
@@ -131,6 +138,11 @@ def test_complete_csv_analysis_writes_reports_and_source_manifest(
         "annualized": False,
     }
     summary = pd.read_csv(output_dir / "return_summary.csv", index_col=0)
+    assert summary.index.name == "ticker"
+    assert pd.api.types.is_integer_dtype(summary["observation_count"])
+    raw_summary_lines = (output_dir / "return_summary.csv").read_text().splitlines()
+    assert raw_summary_lines[0].startswith("ticker,observation_count,")
+    assert all("." not in line.split(",")[1] for line in raw_summary_lines[1:] if line)
     assert {
         "median_return",
         "quantile_0.05",

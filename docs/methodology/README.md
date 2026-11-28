@@ -48,7 +48,9 @@ diagnostics. Those belong to consuming research projects.
   carries an `experimental` version. Frozen `v0.1.1` consumer files
   (`adjusted_prices.csv`, `simple_returns.csv`, `log_returns.csv`,
   `data_quality_report.json`, `run_manifest.json`) keep their meaning, columns,
-  units, schema id, and version.
+  units, schema id, and released `1.experimental` version string until a
+  coordinated consumer release, because changing the version label itself would
+  break consumers pinned to `v0.1.1`.
 
 ## API and artifact boundaries
 

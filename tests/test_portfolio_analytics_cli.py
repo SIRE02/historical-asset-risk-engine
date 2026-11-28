@@ -176,6 +176,10 @@ def test_portfolio_analytics_book_run_emits_reconciled_pnl_and_risk(
     assert covariance["instrument_id"].tolist() == ["US_SPY", "US_QQQ"]
 
     manifest = json.loads((output_dir / "run_manifest.json").read_text())
+    assert manifest["estimation_conventions"]["return_input"]["simple_returns"] == (
+        "used for portfolio P&L, simple-return covariance, and tail risk (VaR/ES); "
+        "also reported as a separate output"
+    )
     portfolio_analytics = manifest["portfolio_analytics"]
     assert portfolio_analytics["covariance"]["ddof"] == 1
     assert portfolio_analytics["covariance"]["shrinkage"] == "none"

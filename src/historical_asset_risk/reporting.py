@@ -143,6 +143,7 @@ def build_run_manifest(
             config.quantiles,
             config.quantile_method,
             config.downside_target,
+            portfolio_enabled=portfolio is not None,
         ),
         "data_source": {
             "provider": market_data.payload.provider,

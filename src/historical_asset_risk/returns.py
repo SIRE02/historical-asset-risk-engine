@@ -90,6 +90,8 @@ def summarize_returns(
             "min": "minimum_return",
         }
     )
+    summary["observation_count"] = observation_counts.astype("int64")
+    summary.index.name = "ticker"
     empirical_quantiles = log_returns.quantile(
         list(probabilities), axis="index", interpolation=method
     )

@@ -107,11 +107,19 @@ def estimation_conventions(
     quantiles: tuple[float, ...] = DEFAULT_QUANTILES,
     quantile_method: str = DEFAULT_QUANTILE_METHOD,
     downside_target: float = DEFAULT_DOWNSIDE_TARGET,
+    *,
+    portfolio_enabled: bool = False,
 ) -> dict[str, Any]:
     """Return machine-readable conventions for run manifests."""
+    simple_returns_usage = (
+        "used for portfolio P&L, simple-return covariance, and tail risk (VaR/ES); "
+        "also reported as a separate output"
+        if portfolio_enabled
+        else "reported as a separate output only"
+    )
     return {
         "return_input": {
-            "simple_returns": "reported as a separate output only",
+            "simple_returns": simple_returns_usage,
             "log_returns": [
                 "return_summary",
                 "volatility",

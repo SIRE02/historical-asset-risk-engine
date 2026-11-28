@@ -19,6 +19,22 @@ otherwise it keeps the last unusable row. Quality counts record removal and
 alignment, with some counts taken after deduplication rather than over every
 original record. No forward filling is performed.
 
+In `data_quality_report.json`, the market-data quality counts use distinct
+scopes that remain frozen for `v0.1.1` compatibility:
+
+- Top-level `missing_adjusted_close_values` counts only source-null
+  `adjusted_close` values on deduplicated in-range requested rows (separate from
+  `invalid_price_values_removed`, which counts nonnumeric, non-positive, and
+  infinite values on those same rows).
+- Per-instrument `missing_values_before_alignment` counts every date in the
+  pre-alignment union index without a usable price for that ticker, combining
+  source-nulls, invalid prices, and dates absent from that ticker's records.
+- Per-instrument `rows_after_date_filter` counts rows remaining after ticker
+  filtering, date-range filtering, and deduplication.
+- `returned_instruments` always equals `requested_instruments` sorted
+  alphabetically on any written report, because the loader fails before writing
+  outputs if any requested ticker has no usable price.
+
 Only dates with a usable price for every requested ticker remain. A missing
 ticker or fewer than `rolling_min_observations + 1` common prices fails.
 Removing an incomplete leading or trailing date can succeed; removing an

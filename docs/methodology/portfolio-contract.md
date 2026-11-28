@@ -97,6 +97,12 @@ the current checks do not enforce all of that requirement. See
 `portfolio_valuation.csv`, `portfolio_exposure_summary.csv`, plus portfolio
 sections in the data-quality report and run manifest.
 
+In `data_quality_report.json`, `portfolio.missing_market_data_instruments` and
+`portfolio.validation_exceptions` are always empty lists (`[]`) on a completed
+run: missing market data for a held ticker or any portfolio validation failure
+aborts the run before outputs are written. Both keys are retained for schema
+compatibility.
+
 ## Tests
 
 Source: [`contracts.py`](../../src/historical_asset_risk/contracts.py),
