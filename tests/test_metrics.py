@@ -157,6 +157,35 @@ def test_rolling_volatility_supports_incomplete_initial_windows(
     np.testing.assert_allclose(rolling.iloc[1], expected)
 
 
+def test_return_summary_and_volatility_reject_non_finite_unordered_and_bool() -> None:
+    from historical_asset_risk.estimation import validate_finite_number
+
+    with pytest.raises(ValueError, match="finite number"):
+        validate_finite_number(True, "DOWNSIDE_TARGET")
+
+    inf_returns = pd.DataFrame(
+        {"AAA": [0.01, float("inf"), -0.01, 0.02], "BBB": [0.01, 0.0, 0.01, -0.01]},
+        index=pd.date_range("2024-01-02", periods=4, freq="B"),
+    )
+    with pytest.raises(ValueError, match="finite"):
+        summarize_returns(inf_returns)
+    with pytest.raises(ValueError, match="finite"):
+        volatility_summary(inf_returns)
+    with pytest.raises(ValueError, match="finite"):
+        rolling_volatility(inf_returns, rolling_window=2)
+
+    single_row = inf_returns.iloc[:1].copy()
+    with pytest.raises(ValueError, match="At least 2"):
+        volatility_summary(single_row)
+
+    descending = pd.DataFrame(
+        {"AAA": [0.01, 0.02, -0.01]},
+        index=pd.to_datetime(["2024-01-05", "2024-01-04", "2024-01-03"]),
+    )
+    with pytest.raises(ValueError, match="unique and ascending"):
+        rolling_volatility(descending, rolling_window=2)
+
+
 def test_correlations_satisfy_mathematical_expectations(prices: pd.DataFrame) -> None:
     log = calculate_log_returns(prices)
     aligned = align_returns(log)

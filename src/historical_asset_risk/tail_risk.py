@@ -63,6 +63,8 @@ def _exact_tail_mass(n: int, alpha: float) -> Fraction:
 
 
 def _validate_confidence_level(confidence_level: float) -> float:
+    if isinstance(confidence_level, bool):
+        raise TailRiskError("confidence_level must be a number.")
     try:
         alpha = float(confidence_level)
     except (TypeError, ValueError) as exc:
@@ -78,7 +80,25 @@ def _validate_confidence_level(confidence_level: float) -> float:
 
 
 def _ascending_losses(losses: Iterable[float]) -> np.ndarray:
-    array = np.asarray(list(losses), dtype=float)
+    if isinstance(losses, (str, bytes, bytearray)):
+        raise TailRiskError("The loss sample must be a non-empty 1-D sequence.")
+    ndim = getattr(losses, "ndim", None)
+    if ndim is not None and ndim != 1:
+        raise TailRiskError("The loss sample must be a non-empty 1-D sequence.")
+    try:
+        items = list(losses)
+    except TypeError as exc:
+        raise TailRiskError(
+            "The loss sample must be a non-empty 1-D sequence."
+        ) from exc
+    if any(isinstance(item, (bool, np.bool_)) for item in items):
+        raise TailRiskError("The loss sample must contain finite numeric values.")
+    try:
+        array = np.asarray(items, dtype=float)
+    except (TypeError, ValueError) as exc:
+        raise TailRiskError(
+            "The loss sample must contain finite numeric values."
+        ) from exc
     if array.ndim != 1 or array.size == 0:
         raise TailRiskError("The loss sample must be a non-empty 1-D sequence.")
     if not np.isfinite(array).all():

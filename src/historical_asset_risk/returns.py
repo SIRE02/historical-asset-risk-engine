@@ -64,6 +64,8 @@ def summarize_returns(
     """Describe daily log returns using explicit empirical estimators."""
     if log_returns.empty:
         raise ValueError("Log returns are required for distribution statistics.")
+    if np.isinf(log_returns.to_numpy(dtype=float)).any():
+        raise ValueError("Log returns must be finite.")
     observation_counts = log_returns.count()
     insufficient = observation_counts.loc[
         observation_counts < MINIMUM_RETURN_SUMMARY_OBSERVATIONS

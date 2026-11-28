@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import warnings
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import timedelta
@@ -75,7 +76,22 @@ def normalize_and_validate(
     data = records.loc[:, list(CANONICAL_COLUMNS)].copy()
     source_rows = len(data)
     source_missing_prices = int(data["adjusted_close"].isna().sum())
-    parsed_dates = pd.to_datetime(data["date"], format="mixed", errors="coerce")
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=".*parsing datetimes with mixed time zones",
+            category=FutureWarning,
+        )
+        parsed_dates = pd.to_datetime(data["date"], format="mixed", errors="coerce")
+    if isinstance(parsed_dates.dtype, pd.DatetimeTZDtype) or (
+        parsed_dates.dtype == object
+        and parsed_dates.map(
+            lambda value: getattr(value, "tzinfo", None) is not None
+        ).any()
+    ):
+        raise MarketDataError(
+            "Adjusted prices must be timezone-naive session dates without a UTC offset."
+        )
     invalid_dates = int(parsed_dates.isna().sum())
     data["date"] = parsed_dates
     data["ticker"] = data["ticker"].astype("string").str.strip().str.upper()
@@ -103,8 +119,15 @@ def normalize_and_validate(
             f"but {len(intraday)} row(s) carry a time of day: {examples}."
         )
     source_prices = data["adjusted_close"]
-    numeric_prices = pd.to_numeric(source_prices, errors="coerce")
-    nonnumeric_prices = source_prices.notna() & numeric_prices.isna()
+    bool_prices = (
+        pd.Series(True, index=source_prices.index, dtype=bool)
+        if pd.api.types.is_bool_dtype(source_prices)
+        else source_prices.map(lambda value: isinstance(value, (bool, np.bool_)))
+    )
+    numeric_prices = pd.to_numeric(
+        source_prices.mask(bool_prices), errors="coerce"
+    ).astype("float64")
+    nonnumeric_prices = bool_prices | (source_prices.notna() & numeric_prices.isna())
     # ``to_numeric`` parses "inf"; an infinite price would otherwise survive as
     # a valid observation and turn the next simple return into exactly -1.
     unusable_prices = numeric_prices.notna() & (
@@ -250,9 +273,23 @@ def clean_adjusted_prices(
 ) -> pd.DataFrame:
     """Compatibility wrapper for provider-independent wide price validation."""
     symbols = tuple(str(ticker).strip().upper() for ticker in tickers)
-    valid_dates = pd.DatetimeIndex(
-        pd.to_datetime(adjusted_prices.index, format="mixed", errors="coerce")
-    ).dropna()
+    with warnings.catch_warnings():
+        warnings.filterwarnings(
+            "ignore",
+            message=".*parsing datetimes with mixed time zones",
+            category=FutureWarning,
+        )
+        parsed_index = pd.to_datetime(
+            adjusted_prices.index, format="mixed", errors="coerce"
+        )
+    if (isinstance(parsed_index, pd.DatetimeIndex) and parsed_index.tz is not None) or (
+        parsed_index.dtype == object
+        and any(getattr(value, "tzinfo", None) is not None for value in parsed_index)
+    ):
+        raise MarketDataError(
+            "Adjusted prices must be timezone-naive session dates without a UTC offset."
+        )
+    valid_dates = pd.DatetimeIndex(parsed_index).dropna()
     if len(valid_dates) == 0:
         raise MarketDataError("The adjusted-price data contains no valid dates.")
     start = valid_dates.min().date().isoformat()

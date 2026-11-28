@@ -13,6 +13,27 @@ import yfinance as yf
 from historical_asset_risk.config import AnalysisConfig
 
 CANONICAL_COLUMNS = ("date", "ticker", "adjusted_close")
+_CSV_NA_TOKENS = (
+    "",
+    "#N/A",
+    "#N/A N/A",
+    "#NA",
+    "-1.#IND",
+    "-1.#QNAN",
+    "-NaN",
+    "-nan",
+    "1.#IND",
+    "1.#QNAN",
+    "<NA>",
+    "N/A",
+    "NA",
+    "NULL",
+    "NaN",
+    "None",
+    "n/a",
+    "nan",
+    "null",
+)
 
 
 class MarketDataError(RuntimeError):
@@ -145,8 +166,22 @@ class CSVProvider:
             raise MarketDataError("CSV input requires csv_path.")
         path = Path(config.csv_path)
         try:
-            raw = pd.read_csv(path)
-        except (OSError, pd.errors.ParserError) as exc:
+            raw = pd.read_csv(
+                path,
+                dtype={"ticker": "string"},
+                keep_default_na=False,
+                na_values={
+                    "date": list(_CSV_NA_TOKENS),
+                    "ticker": [""],
+                    "adjusted_close": list(_CSV_NA_TOKENS),
+                },
+            )
+        except (
+            OSError,
+            UnicodeDecodeError,
+            pd.errors.EmptyDataError,
+            pd.errors.ParserError,
+        ) as exc:
             raise MarketDataError(
                 f"Could not read CSV market data from {path}: {exc}"
             ) from exc

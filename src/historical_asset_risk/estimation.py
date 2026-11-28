@@ -59,6 +59,8 @@ def validate_quantile_method(method: object) -> QuantileMethod:
 
 def validate_finite_number(value: Any, name: str) -> float:
     """Return a finite floating-point configuration value."""
+    if isinstance(value, bool):
+        raise ValueError(f"{name} must be a finite number.")
     try:
         result = float(value)
     except (TypeError, ValueError) as exc:

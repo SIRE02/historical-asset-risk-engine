@@ -389,3 +389,56 @@ def test_configured_rolling_minimum_controls_the_history_gate() -> None:
     prices, _normalized, _quality = normalize_and_validate(records, config)
 
     assert len(prices) == 3
+
+
+def test_timezone_aware_and_boolean_price_inputs_are_rejected(tmp_path: Path) -> None:
+    config = AnalysisConfig(
+        tickers=("AAA", "BBB"),
+        start_date="2024-01-01",
+        end_date="2024-02-01",
+        rolling_window=2,
+    )
+    tz_records = _canonical(_prices())
+    tz_records["date"] = tz_records["date"].dt.strftime("%Y-%m-%dT00:00:00Z")
+    with pytest.raises(MarketDataError, match="timezone-naive"):
+        normalize_and_validate(tz_records, config)
+
+    mixed_tz = _canonical(_prices())
+    mixed_tz["date"] = mixed_tz["date"].dt.strftime("%Y-%m-%d")
+    mixed_tz.iloc[-1, mixed_tz.columns.get_loc("date")] = "2024-01-08T16:00:00-05:00"
+    with pytest.raises(MarketDataError, match="timezone-naive"):
+        normalize_and_validate(mixed_tz, config)
+
+    bool_records = _canonical(_prices())
+    bool_records["adjusted_close"] = True
+    with pytest.raises(MarketDataError, match="No usable adjusted-price"):
+        normalize_and_validate(bool_records, config)
+
+    empty_csv = tmp_path / "empty.csv"
+    empty_csv.write_text("", encoding="utf-8")
+    empty_cfg = AnalysisConfig(
+        provider="csv",
+        csv_path=empty_csv,
+        tickers=("AAA", "BBB"),
+        start_date="2024-01-01",
+        end_date="2024-02-01",
+        rolling_window=2,
+    )
+    with pytest.raises(MarketDataError, match="Could not read CSV"):
+        load_market_data(empty_cfg, CSVProvider())
+
+    # Ticker "NA" must not be coerced to missing by pandas default NA parsing.
+    na_csv = tmp_path / "na_ticker.csv"
+    na_prices = _prices().rename(columns={"AAA": "NA"})
+    _canonical(na_prices).to_csv(na_csv, index=False, date_format="%Y-%m-%d")
+    na_cfg = AnalysisConfig(
+        provider="csv",
+        csv_path=na_csv,
+        tickers=("NA", "BBB"),
+        start_date="2024-01-01",
+        end_date="2024-02-01",
+        rolling_window=2,
+    )
+    loaded = load_market_data(na_cfg, CSVProvider()).prices
+    assert list(loaded.columns) == ["NA", "BBB"]
+    assert len(loaded) == 5

@@ -329,6 +329,24 @@ def test_xnys_does_not_observe_saturday_new_year_on_preceding_friday() -> None:
     assert calendar.is_session(date(2027, 12, 31))
 
 
+def test_market_calendar_handles_timestamps_and_rejects_intraday_datetimes() -> None:
+    import pandas as pd
+
+    calendar = resolve_market_calendar("XNYS")
+    # Midnight Timestamp / datetime must still recognize holidays.
+    assert not calendar.is_session(pd.Timestamp("2024-12-25"))
+    assert not calendar.is_session(datetime(2024, 12, 25, 0, 0))
+    assert calendar.next_session(pd.Timestamp("2024-12-24")) == date(2024, 12, 26)
+    calendar.require_consecutive_sessions(
+        pd.DatetimeIndex(["2024-12-24", "2024-12-26"])
+    )
+
+    with pytest.raises(PortfolioCalendarError, match="without a time of day"):
+        calendar.is_session(datetime(2024, 12, 24, 10, 30))
+    with pytest.raises(PortfolioCalendarError, match="valid session date"):
+        calendar.is_session(pd.NaT)  # type: ignore[arg-type]
+
+
 def test_registry_rows_the_book_does_not_hold_are_not_eligibility_checked(
     instruments: tuple[Instrument, ...],
     positions: tuple[Position, ...],
