@@ -2,7 +2,7 @@
 
 These operate on the validated adjusted-price matrix and use daily **log**
 returns unless noted. The calculation functions are on the public API; the
-CLI writes their CSV artifacts. Source review: `0.2.1` / `6ed6b52`, 2026-10-19.
+CLI writes their CSV artifacts. Source review: `0.2.1` / `1665ca1`, 2026-11-29.
 
 ## Price acquisition and cleaning
 
@@ -145,10 +145,11 @@ interpolation. Supported alternatives are `lower`, `higher`, `midpoint`, and
 Source: [`returns.py`](../../src/historical_asset_risk/returns.py),
 [`risk_metrics.py`](../../src/historical_asset_risk/risk_metrics.py),
 [`correlation.py`](../../src/historical_asset_risk/correlation.py),
-[`estimation.py`](../../src/historical_asset_risk/estimation.py).
+[`estimation.py`](../../src/historical_asset_risk/estimation.py),
+[`visualizations.py`](../../src/historical_asset_risk/visualizations.py).
 
 `tests/test_metrics.py`, `tests/test_dependence.py`, `tests/test_data_loader.py`,
-`tests/test_providers.py`:
+`tests/test_providers.py`, `tests/test_visualizations.py`:
 known-value returns and volatility reconciliation, rolling-window boundaries,
 correlation invariants, constant-series behavior, insufficient-sample failures,
 gap-spanning return rejection.

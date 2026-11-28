@@ -102,8 +102,10 @@ Use `historical-asset-risk --help` for all CLI options.
 
 ## Configuration
 
-Configuration may be TOML or JSON. TOML may use `[analysis]`; JSON may use a
-top-level object or an `analysis` object.
+Configuration may be TOML or JSON. Either format may place options at top level
+or inside an `[analysis]` / `analysis` table, but not mixed together. `start_date`
+and `end_date` require strict `YYYY-MM-DD` strings (or native TOML `date`
+values).
 
 ```toml
 [analysis]
@@ -504,10 +506,12 @@ snapshot = validate_portfolio_snapshot(
 valuation = value_portfolio(snapshot)
 ```
 
-Immutable data classes and typed exceptions live in
-`historical_asset_risk.contracts`. Copying `src/historical_asset_risk` into another
-repository is unsupported; install the package so versions and dependencies remain
-explicit.
+All supported immutable data classes and typed exceptions are re-exported from
+the top-level `historical_asset_risk` package (portfolio contract types are
+defined in `historical_asset_risk.contracts`, and P&L, covariance, tail-risk,
+and stress types in their respective submodules). Copying
+`src/historical_asset_risk` into another repository is unsupported; install the
+package so versions and dependencies remain explicit.
 
 ## Quality and reproducibility
 

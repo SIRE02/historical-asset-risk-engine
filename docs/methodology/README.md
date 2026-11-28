@@ -4,7 +4,7 @@ These pages document every estimator the Historical Asset Risk Engine
 publishes: its use case, formula, units, sign convention, alignment and
 missing-data rules, assumptions, known limitations, and the tests that pin it.
 
-Reviewed against package `0.2.1`, source commit `6ed6b52`, on 2026-10-19.
+Reviewed against package `0.2.1`, source commit `1665ca1`, on 2026-11-29.
 This is a source and test review, not a new independent numerical audit.
 The pages describe current implementation behavior and validation boundaries.
 

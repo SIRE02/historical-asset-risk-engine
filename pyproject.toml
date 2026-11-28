@@ -1,5 +1,5 @@
 [build-system]
-requires = ["setuptools>=75"]
+requires = ["setuptools>=77"]
 build-backend = "setuptools.build_meta"
 
 [project]
@@ -18,25 +18,26 @@ dependencies = [
     "numpy>=2.0,<3",
     "pandas>=2.2,<3",
     "seaborn>=0.13,<1",
-    "yfinance==0.2.66",
+    "yfinance>=0.2.66,<1",
 ]
 classifiers = [
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.12",
     "Topic :: Office/Business :: Financial",
+    "Typing :: Typed",
 ]
 
 [project.optional-dependencies]
 test = [
     "pytest>=8.3,<9",
-    "setuptools>=75",
+    "setuptools>=77",
 ]
 dev = [
     "build>=1.2,<2",
     "mypy>=1.14,<2",
     "pytest>=8.3,<9",
     "ruff>=0.9,<1",
-    "setuptools>=75",
+    "setuptools>=77",
 ]
 
 [project.scripts]
@@ -47,6 +48,9 @@ Repository = "https://github.com/SIRE02/historical-asset-risk-engine"
 
 [tool.setuptools.packages.find]
 where = ["src"]
+
+[tool.setuptools.package-data]
+historical_asset_risk = ["py.typed"]
 
 [tool.ruff]
 target-version = "py312"

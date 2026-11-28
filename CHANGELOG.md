@@ -14,6 +14,46 @@ but do not change the meaning of a frozen consumer artifact.
 - `return_skewness.png`: the share of days that fell by at least `x` standard
   deviations against the share that rose by at least `x`, titled with the
   sample skewness. No frozen consumer file changes.
+- PEP 561 `py.typed` marker and `MANIFEST.in` packaging metadata for complete
+  source distributions.
+
+### Changed
+
+- `return_summary.csv`, `covariance_matrix.csv`, and `correlation_matrix.csv`
+  now write `ticker` as their first header column (matching
+  `volatility_summary.csv`), and `return_summary.csv` writes
+  `observation_count` as an integer instead of a float.
+- `run_manifest.json`'s `estimation_conventions.return_input.simple_returns`
+  now describes portfolio P&L, covariance, and tail-risk usage on book runs
+  while keeping `"reported as a separate output only"` on returns-only runs.
+- `examples/stress_catalog.example.json` updates `gfc-2008-worst-week` to
+  `scenario_version` `"2"` using exact compounded `2008-10-06`–`2008-10-10`
+  simple returns; `config.example.toml` comments out the unused
+  `tail_risk_window = 252`.
+- Relaxed the `pyproject.toml` `yfinance` constraint from `==0.2.66` to
+  `>=0.2.66,<1` (keeping `requirements.lock` pinned) and bumped the PEP 639
+  `setuptools` build floor to `>=77`.
+
+### Fixed
+
+- Configuration and CLI loading now reject top-level keys mixed with
+  `[analysis]`, empty or whitespace path values (including CLI `--output-dir ""`),
+  compact `YYYYMMDD` dates, and non-date timestamps while accepting native TOML
+  `date` objects and storing canonical `YYYY-MM-DD` strings.
+- Market-data date parsing uses `format="mixed"` and rejects timezone-aware
+  dates and boolean prices; `CSVProvider` preserves ticker `"NA"` and wraps
+  empty/non-UTF-8 CSV failures as `MarketDataError`.
+- `MarketCalendar` normalizes midnight `datetime`/`pd.Timestamp` inputs and
+  rejects intraday timestamps instead of treating holiday timestamps as open
+  sessions.
+- Hardened validation across descriptive, portfolio, P&L, covariance,
+  tail-risk, stress, artifact/book CSV, manifest, reporting, and plotting
+  modules: ascending unique date checks on rolling and compounding helpers,
+  empty market-data universe reconciliation, case-insensitive ticker column
+  lookup in `align_portfolio_simple_returns`, non-bool numeric checks and
+  `int`/`float` hash consistency, strict JSON (`allow_nan=False` with `null`
+  for infinite `condition_number`), truncated/extra-column book CSV rejection,
+  early snapshot-overwrite checks, and `try`/`finally` matplotlib figure cleanup.
 
 ## 0.2.1
 

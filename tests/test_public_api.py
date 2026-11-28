@@ -119,6 +119,8 @@ _EXPLICITLY_PRIVATE = {
     "build_run_manifest",
     "plot_rolling_volatility",
     "plot_correlation_heatmap",
+    "plot_return_kurtosis",
+    "plot_return_skewness",
     "portfolio_artifact_frames",
 }
 
