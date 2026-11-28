@@ -247,6 +247,24 @@ def test_intraday_observations_are_rejected_not_treated_as_sessions() -> None:
     prices, _normalized, _quality = normalize_and_validate(midnight, config)
     assert len(prices) == 5
 
+    # Mixed date-only and timed rows must still trigger the intraday rejection
+    # regardless of which format appears first.
+    mixed_late_time = _canonical(_prices())
+    mixed_late_time["date"] = mixed_late_time["date"].dt.strftime("%Y-%m-%d")
+    mixed_late_time.iloc[-1, mixed_late_time.columns.get_loc("date")] = (
+        "2024-01-08 15:30:00"
+    )
+    with pytest.raises(MarketDataError, match="carry a time of day"):
+        normalize_and_validate(mixed_late_time, config)
+
+    mixed_early_time = _canonical(_prices())
+    mixed_early_time["date"] = mixed_early_time["date"].dt.strftime("%Y-%m-%d")
+    mixed_early_time.iloc[0, mixed_early_time.columns.get_loc("date")] = (
+        "2024-01-02 10:30:00"
+    )
+    with pytest.raises(MarketDataError, match="carry a time of day"):
+        normalize_and_validate(mixed_early_time, config)
+
 
 def test_price_content_hash_tracks_every_price_and_nothing_else() -> None:
     prices = _prices()

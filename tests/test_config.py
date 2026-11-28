@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import json
+from dataclasses import fields
 from pathlib import Path
+from typing import get_type_hints
 
 import pytest
 
-from historical_asset_risk.config import AnalysisConfig, load_configuration
+from historical_asset_risk.config import (
+    _PATH_OPTIONS,
+    AnalysisConfig,
+    load_configuration,
+)
 
 
 def test_json_configuration_is_normalized_and_overridden(tmp_path: Path) -> None:
@@ -140,3 +146,97 @@ def test_file_paths_resolve_against_the_config_folder_and_flags_against_cwd(
         None, {"provider": "csv", "csv_path": Path("flag.csv")}
     )
     assert defaulted.output_dir == Path("outputs")
+
+
+def test_top_level_keys_alongside_analysis_table_are_rejected(tmp_path: Path) -> None:
+    toml_path = tmp_path / "mixed.toml"
+    toml_path.write_text(
+        'rolling_window = 10\n[analysis]\nprovider = "yahoo"\n',
+        encoding="utf-8",
+    )
+    with pytest.raises(
+        ValueError, match="Unexpected top-level configuration.*rolling_window"
+    ):
+        load_configuration(toml_path)
+
+    json_path = tmp_path / "mixed.json"
+    json_path.write_text(
+        json.dumps({"extra": 1, "analysis": {"provider": "yahoo"}}),
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="Unexpected top-level configuration.*extra"):
+        load_configuration(json_path)
+
+
+def test_empty_output_dir_is_rejected_before_path_coercion(tmp_path: Path) -> None:
+    with pytest.raises(ValueError, match="OUTPUT_DIR must not be empty"):
+        AnalysisConfig(tickers=("AAA", "BBB"), output_dir="")  # type: ignore[arg-type]
+    with pytest.raises(ValueError, match="OUTPUT_DIR must not be empty"):
+        AnalysisConfig(tickers=("AAA", "BBB"), output_dir=Path("   "))
+    with pytest.raises(ValueError, match="OUTPUT_DIR must not be empty"):
+        load_configuration(None, {"output_dir": ""})
+
+    toml_path = tmp_path / "empty_output.toml"
+    toml_path.write_text('[analysis]\noutput_dir = ""\n', encoding="utf-8")
+    with pytest.raises(ValueError, match="OUTPUT_DIR must not be empty"):
+        load_configuration(toml_path)
+
+    explicit_dot = load_configuration(None, {"output_dir": "."})
+    assert explicit_dot.output_dir == Path(".")
+
+
+def test_path_options_cover_every_path_field_on_analysis_config() -> None:
+    hints = get_type_hints(AnalysisConfig)
+    path_fields = tuple(
+        field.name
+        for field in fields(AnalysisConfig)
+        if hints[field.name] is Path or hints[field.name] == (Path | None)
+    )
+    assert _PATH_OPTIONS == path_fields
+
+
+def test_dates_require_strict_iso_or_toml_date_and_store_isoformat(
+    tmp_path: Path,
+) -> None:
+    # Compact YYYYMMDD and datetime values are rejected.
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        AnalysisConfig(
+            tickers=("AAA", "BBB"),
+            start_date="20200101",
+            end_date="2021-01-01",
+        )
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        AnalysisConfig(
+            tickers=("AAA", "BBB"),
+            start_date="2020-01-01T00:00:00",
+            end_date="2021-01-01",
+        )
+
+    # Surrounding whitespace is normalized to canonical ISO format.
+    spaced = AnalysisConfig(
+        tickers=("AAA", "BBB"),
+        start_date=" 2020-01-01 ",
+        end_date=" 2021-01-01 ",
+    )
+    assert spaced.start_date == "2020-01-01"
+    assert spaced.end_date == "2021-01-01"
+
+    # Unquoted TOML dates are accepted and stored as ISO strings.
+    toml_path = tmp_path / "dates.toml"
+    toml_path.write_text(
+        "[analysis]\nstart_date = 2023-01-01\nend_date = 2024-01-01\n",
+        encoding="utf-8",
+    )
+    loaded = load_configuration(toml_path)
+    assert loaded.start_date == "2023-01-01"
+    assert loaded.end_date == "2024-01-01"
+    assert loaded.to_dict()["start_date"] == "2023-01-01"
+
+    # Unquoted TOML datetimes (carrying a time) are rejected.
+    toml_dt_path = tmp_path / "datetimes.toml"
+    toml_dt_path.write_text(
+        "[analysis]\nstart_date = 2023-01-01T10:30:00\nend_date = 2024-01-01\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(ValueError, match="YYYY-MM-DD"):
+        load_configuration(toml_dt_path)

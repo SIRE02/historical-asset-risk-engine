@@ -75,7 +75,7 @@ def normalize_and_validate(
     data = records.loc[:, list(CANONICAL_COLUMNS)].copy()
     source_rows = len(data)
     source_missing_prices = int(data["adjusted_close"].isna().sum())
-    parsed_dates = pd.to_datetime(data["date"], errors="coerce")
+    parsed_dates = pd.to_datetime(data["date"], format="mixed", errors="coerce")
     invalid_dates = int(parsed_dates.isna().sum())
     data["date"] = parsed_dates
     data["ticker"] = data["ticker"].astype("string").str.strip().str.upper()
@@ -251,7 +251,7 @@ def clean_adjusted_prices(
     """Compatibility wrapper for provider-independent wide price validation."""
     symbols = tuple(str(ticker).strip().upper() for ticker in tickers)
     valid_dates = pd.DatetimeIndex(
-        pd.to_datetime(adjusted_prices.index, errors="coerce")
+        pd.to_datetime(adjusted_prices.index, format="mixed", errors="coerce")
     ).dropna()
     if len(valid_dates) == 0:
         raise MarketDataError("The adjusted-price data contains no valid dates.")
