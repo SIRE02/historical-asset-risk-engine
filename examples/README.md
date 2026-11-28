@@ -78,10 +78,10 @@ changing provider/source metadata also changes data snapshot identity. See
 | `data/positions.csv` / `data/cash.csv` | Offline long/short snapshot (SPY, QQQ) |
 | `data/positions_long_only.csv` / `data/cash_long_only.csv` | Offline long-only snapshot |
 | `data/positions_market.csv` / `data/cash_market.csv` | Four-instrument long/short book (long SPY + QQQ, short TLT, long GLD) for the Yahoo run |
-| `stress_catalog.example.json` | Three hash-verified scenarios covering all four instruments: two hypothetical and one labelled historical with approximate 2008-style shocks |
+| `stress_catalog.example.json` | Three hash-verified scenarios covering all four instruments: two hypothetical and one historical scenario derived from compounded 2008-10-06..10 simple returns |
 | `config.long_short.toml` / `config.long_only.toml` | Offline end-to-end runs |
 
 See [`docs/methodology/`](../docs/methodology/README.md) for what each artifact
-means. The example catalog's historical label and valid hash do not establish
-that its approximate shocks reproduce the stated dates; see
+means. Note that a valid catalog content hash verifies scenario integrity, not
+automatic re-derivation against arbitrary price histories; see
 [stress authoring limits](../docs/methodology/tail-risk-and-stress.md#named-historical-and-hypothetical-stress).

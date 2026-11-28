@@ -29,8 +29,9 @@ instrument_registry_path = "examples/data/instrument_registry.csv"
 positions_path = "examples/data/positions_market.csv"
 cash_path = "examples/data/cash_market.csv"
 
-# Tail risk: 99% one-day tail risk, a trailing window of ~one year, and a
-# three-scenario stress catalog covering all four instruments.
+# Tail risk: 99% one-day tail risk and a three-scenario stress catalog covering
+# all four instruments. Uncomment tail_risk_window when positions_history_path
+# and cash_history_path are also configured to emit a trailing VaR/ES series.
 tail_risk_confidence_level = 0.99
-tail_risk_window = 252
+# tail_risk_window = 252
 stress_catalog_path = "examples/stress_catalog.example.json"

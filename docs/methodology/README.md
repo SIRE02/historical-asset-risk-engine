@@ -6,9 +6,7 @@ missing-data rules, assumptions, known limitations, and the tests that pin it.
 
 Reviewed against package `0.2.1`, source commit `6ed6b52`, on 2026-10-19.
 This is a source and test review, not a new independent numerical audit.
-The pages describe current behavior. The optional local
-`docs/project-conventions.md` also records intended rules that are not all
-enforced by the implementation; that private file is not shipped in Git.
+The pages describe current implementation behavior and validation boundaries.
 
 This is a measurement package. It does not forecast returns, volatility, or
 tail risk; it does not optimize or trade; it does not run risk-model coverage

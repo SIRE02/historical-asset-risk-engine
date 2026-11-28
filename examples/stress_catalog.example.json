@@ -60,31 +60,31 @@
     },
     {
       "scenario_id": "gfc-2008-worst-week",
-      "scenario_version": "1",
-      "name": "2008-style crash week",
+      "scenario_version": "2",
+      "name": "2008 October crash week",
       "kind": "historical",
-      "description": "Magnitudes approximating the worst week of October 2008.",
+      "description": "Compounded simple returns across the five sessions 2008-10-06 through 2008-10-10.",
       "session_start": "2008-10-06",
       "session_end": "2008-10-10",
       "shocks": [
         {
           "instrument_id": "US_GLD",
-          "simple_return_shock": -0.03
+          "simple_return_shock": 0.007628101595198444
         },
         {
           "instrument_id": "US_QQQ",
-          "simple_return_shock": -0.22
+          "simple_return_shock": -0.13432843231028224
         },
         {
           "instrument_id": "US_SPY",
-          "simple_return_shock": -0.2
+          "simple_return_shock": -0.19793366933919343
         },
         {
           "instrument_id": "US_TLT",
-          "simple_return_shock": 0.06
+          "simple_return_shock": -0.014887003015324862
         }
       ],
-      "content_hash": "sha256:b0ac09d967cc58f364921cc338e622382c295d55a337d6e3b61d19ceecc66ad1"
+      "content_hash": "sha256:e4ba581c3fad636d75415b01ce023d2be5a0244ca077f401ee6ab0bf7eacce73"
     }
   ]
 }

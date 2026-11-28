@@ -31,7 +31,7 @@ def test_committed_example_configuration_resolves_full_market_settings() -> None
     assert config.positions_path == examples / "data/positions_market.csv"
     assert config.cash_path == examples / "data/cash_market.csv"
     assert config.tail_risk_confidence_level == 0.99
-    assert config.tail_risk_window == 252
+    assert config.tail_risk_window is None
     assert config.stress_catalog_path == examples / "stress_catalog.example.json"
     assert config.output_dir == _REPO_ROOT / "outputs/example"
 
