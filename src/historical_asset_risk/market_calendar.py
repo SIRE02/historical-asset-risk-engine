@@ -113,8 +113,7 @@ class MarketCalendar:
             )
         return (
             session_date.weekday() < 5
-            and session_date
-            not in (_holidays(session_date.year) | _holidays(session_date.year + 1))
+            and session_date not in _holidays(session_date.year)
             and session_date not in _SPECIAL_CLOSURES
         )
 

@@ -44,13 +44,6 @@ from historical_asset_risk.tail_risk import (
     normal_var,
 )
 
-TAIL_ANALYTICS_CORE_ARTIFACT_NAMES: tuple[str, ...] = (
-    "portfolio_value_at_risk.csv",
-    "portfolio_expected_shortfall.csv",
-    "portfolio_expected_shortfall_tail_weights.csv",
-    "tail_risk_comparison.csv",
-)
-
 _DIMENSIONS = (
     ("return", "return_decimal"),
     ("currency", "base_currency"),
@@ -474,7 +467,6 @@ def _stress_artifacts(
 
 
 __all__ = [
-    "TAIL_ANALYTICS_CORE_ARTIFACT_NAMES",
     "TailAnalyticsResult",
     "compute_tail_analytics",
 ]
