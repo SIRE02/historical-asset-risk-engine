@@ -47,12 +47,21 @@ def _dependence_sample(log_returns: pd.DataFrame) -> pd.DataFrame:
     return aligned
 
 
+def _require_ascending_unique_index(log_returns: pd.DataFrame) -> None:
+    if (
+        log_returns.index.has_duplicates
+        or not log_returns.index.is_monotonic_increasing
+    ):
+        raise ValueError("Log-return dates must be unique and ascending.")
+
+
 def rolling_covariance(
     log_returns: pd.DataFrame,
     rolling_window: int = DEFAULT_ROLLING_WINDOW,
     rolling_min_observations: int | None = None,
 ) -> pd.DataFrame:
     """Calculate trailing sample covariance without using future observations."""
+    _require_ascending_unique_index(log_returns)
     aligned = align_returns(log_returns)
     minimum = validate_rolling_sample(
         len(aligned), rolling_window, rolling_min_observations
@@ -70,6 +79,7 @@ def rolling_correlation(
     rolling_min_observations: int | None = None,
 ) -> pd.DataFrame:
     """Calculate trailing Pearson correlation without future observations."""
+    _require_ascending_unique_index(log_returns)
     aligned = align_returns(log_returns)
     minimum = validate_rolling_sample(
         len(aligned), rolling_window, rolling_min_observations
@@ -88,6 +98,15 @@ def extreme_correlation_pairs(
     if correlations.shape[0] < 2 or correlations.shape[0] != correlations.shape[1]:
         raise ValueError(
             "A square correlation matrix with at least two assets is required."
+        )
+    if (
+        correlations.index.has_duplicates
+        or correlations.columns.has_duplicates
+        or list(correlations.index) != list(correlations.columns)
+    ):
+        raise ValueError(
+            "Correlation matrix row and column labels must be unique and "
+            "identically ordered."
         )
     mask = np.triu(np.ones(correlations.shape, dtype=bool), k=1)
     pairs = correlations.where(mask).stack()

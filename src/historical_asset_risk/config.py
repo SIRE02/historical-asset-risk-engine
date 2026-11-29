@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import json
 import os
+import re
 import tomllib
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, datetime
 from pathlib import Path
 from typing import Any
 
@@ -46,6 +47,43 @@ DEFAULT_CONFIGURATION: dict[str, Any] = {
     "tail_risk_window": None,
     "stress_catalog_path": None,
 }
+
+_PATH_OPTIONS = (
+    "output_dir",
+    "csv_path",
+    "instrument_registry_path",
+    "positions_path",
+    "cash_path",
+    "positions_history_path",
+    "cash_history_path",
+    "stress_catalog_path",
+)
+
+_ISO_DATE_PATTERN = re.compile(r"^\d{4}-\d{2}-\d{2}$")
+
+
+def _parse_iso_date(value: object) -> date:
+    if isinstance(value, date) and not isinstance(value, datetime):
+        return value
+    if isinstance(value, str):
+        text = value.strip()
+        if _ISO_DATE_PATTERN.match(text):
+            return date.fromisoformat(text)
+    raise ValueError("START_DATE and END_DATE must use YYYY-MM-DD format.")
+
+
+def _coerce_path(value: object, option_name: str) -> Path:
+    if value is None:
+        raise ValueError(f"{option_name.upper()} must not be empty.")
+    if isinstance(value, Path):
+        raw_text = str(value)
+    elif isinstance(value, str):
+        raw_text = value
+    else:
+        raise ValueError(f"{option_name.upper()} must be a path string.")
+    if not raw_text.strip():
+        raise ValueError(f"{option_name.upper()} must not be empty.")
+    return Path(raw_text).expanduser()
 
 
 @dataclass(frozen=True)
@@ -89,8 +127,8 @@ class AnalysisConfig:
             raise ValueError("At least two unique ticker symbols are required.")
 
         try:
-            start = date.fromisoformat(self.start_date)
-            end = date.fromisoformat(self.end_date)
+            start = _parse_iso_date(self.start_date)
+            end = _parse_iso_date(self.end_date)
         except (TypeError, ValueError) as exc:
             raise ValueError(
                 "START_DATE and END_DATE must use YYYY-MM-DD format."
@@ -108,13 +146,13 @@ class AnalysisConfig:
             self.downside_target, "DOWNSIDE_TARGET"
         )
 
-        output_dir = Path(self.output_dir).expanduser()
-        if not str(output_dir).strip():
-            raise ValueError("OUTPUT_DIR must not be empty.")
+        output_dir = _coerce_path(self.output_dir, "output_dir")
         if output_dir.exists() and not output_dir.is_dir():
             raise ValueError(f"OUTPUT_DIR is not a directory: {output_dir}")
         csv_path = (
-            Path(self.csv_path).expanduser() if self.csv_path is not None else None
+            _coerce_path(self.csv_path, "csv_path")
+            if self.csv_path is not None
+            else None
         )
         if provider == "csv":
             if csv_path is None:
@@ -142,7 +180,7 @@ class AnalysisConfig:
             )
         normalized_portfolio_paths: dict[str, Path | None] = {}
         for name, value in portfolio_paths.items():
-            path = Path(value).expanduser() if value is not None else None
+            path = _coerce_path(value, name) if value is not None else None
             if path is not None and not path.is_file():
                 raise ValueError(f"{name} does not identify a readable file: {path}")
             normalized_portfolio_paths[name] = path
@@ -169,7 +207,7 @@ class AnalysisConfig:
                 )
         normalized_history_paths: dict[str, Path | None] = {}
         for name, value in history_paths.items():
-            path = Path(value).expanduser() if value is not None else None
+            path = _coerce_path(value, name) if value is not None else None
             if path is not None and not path.is_file():
                 raise ValueError(f"{name} does not identify a readable file: {path}")
             normalized_history_paths[name] = path
@@ -185,7 +223,7 @@ class AnalysisConfig:
             if window < 2:
                 raise ValueError("TAIL_RISK_WINDOW must be at least 2.")
         stress_catalog_path = (
-            Path(self.stress_catalog_path).expanduser()
+            _coerce_path(self.stress_catalog_path, "stress_catalog_path")
             if self.stress_catalog_path is not None
             else None
         )
@@ -202,6 +240,8 @@ class AnalysisConfig:
 
         object.__setattr__(self, "provider", provider)
         object.__setattr__(self, "tickers", symbols)
+        object.__setattr__(self, "start_date", start.isoformat())
+        object.__setattr__(self, "end_date", end.isoformat())
         object.__setattr__(self, "quantiles", quantiles)
         object.__setattr__(self, "quantile_method", quantile_method)
         object.__setattr__(self, "downside_target", downside_target)
@@ -238,32 +278,9 @@ class AnalysisConfig:
         values = asdict(self)
         values["tickers"] = list(self.tickers)
         values["quantiles"] = list(self.quantiles)
-        values["output_dir"] = str(self.output_dir)
-        values["csv_path"] = str(self.csv_path) if self.csv_path is not None else None
-        values["instrument_registry_path"] = (
-            str(self.instrument_registry_path)
-            if self.instrument_registry_path is not None
-            else None
-        )
-        values["positions_path"] = (
-            str(self.positions_path) if self.positions_path is not None else None
-        )
-        values["cash_path"] = (
-            str(self.cash_path) if self.cash_path is not None else None
-        )
-        values["positions_history_path"] = (
-            str(self.positions_history_path)
-            if self.positions_history_path is not None
-            else None
-        )
-        values["cash_history_path"] = (
-            str(self.cash_history_path) if self.cash_history_path is not None else None
-        )
-        values["stress_catalog_path"] = (
-            str(self.stress_catalog_path)
-            if self.stress_catalog_path is not None
-            else None
-        )
+        for name in _PATH_OPTIONS:
+            path_value = getattr(self, name)
+            values[name] = str(path_value) if path_value is not None else None
         return values
 
 
@@ -284,31 +301,26 @@ def _read_config_file(path: Path) -> dict[str, Any]:
     if not isinstance(loaded, dict):
         raise ValueError("The configuration file must contain an object/table.")
     if "analysis" in loaded:
-        loaded = loaded["analysis"]
-        if not isinstance(loaded, dict):
+        analysis = loaded["analysis"]
+        if not isinstance(analysis, dict):
             raise ValueError("The 'analysis' configuration must be an object/table.")
+        extra_top_level = sorted(key for key in loaded if key != "analysis")
+        if extra_top_level:
+            raise ValueError(
+                "Unexpected top-level configuration key(s) alongside 'analysis': "
+                f"{', '.join(extra_top_level)}"
+            )
+        loaded = analysis
     return loaded
 
 
-_PATH_OPTIONS = (
-    "output_dir",
-    "csv_path",
-    "instrument_registry_path",
-    "positions_path",
-    "cash_path",
-    "positions_history_path",
-    "cash_history_path",
-    "stress_catalog_path",
-)
-
-
-def _resolve_file_path(config_directory: Path, value: object) -> Path:
+def _resolve_file_path(config_directory: Path, value: object, option_name: str) -> Path:
     """Resolve a path written in a config file against that file's folder.
 
     A config then means the same thing from any working directory. Absolute
     and ``~`` paths are kept as written.
     """
-    path = Path(str(value)).expanduser()
+    path = _coerce_path(value, option_name)
     if path.is_absolute():
         return path
     return Path(os.path.normpath(config_directory / path))
@@ -333,7 +345,9 @@ def load_configuration(
             raise ValueError(f"Unknown configuration option(s): {', '.join(unknown)}")
         for name in _PATH_OPTIONS:
             if file_values.get(name) is not None:
-                file_values[name] = _resolve_file_path(path.parent, file_values[name])
+                file_values[name] = _resolve_file_path(
+                    path.parent, file_values[name], name
+                )
         values.update(file_values)
 
     if overrides:
@@ -358,19 +372,9 @@ def load_configuration(
         values["quantiles"] = tuple(quantiles)
     else:
         raise ValueError("QUANTILES must be a list or a comma-separated string.")
-    values["output_dir"] = Path(values["output_dir"])
-    if values.get("csv_path") is not None:
-        values["csv_path"] = Path(values["csv_path"])
-    for path_name in (
-        "instrument_registry_path",
-        "positions_path",
-        "cash_path",
-        "positions_history_path",
-        "cash_history_path",
-        "stress_catalog_path",
-    ):
-        if values.get(path_name) is not None:
-            values[path_name] = Path(values[path_name])
+    for path_name in _PATH_OPTIONS:
+        if path_name == "output_dir" or values.get(path_name) is not None:
+            values[path_name] = _coerce_path(values.get(path_name), path_name)
     return AnalysisConfig(**values)
 
 

@@ -8,7 +8,7 @@ import subprocess
 import sys
 from pathlib import Path
 
-EXPECTED_VERSION = "0.2.1"
+EXPECTED_VERSION = "0.3.0"
 
 
 def test_wheel_builds_and_imports_outside_the_source_tree(tmp_path: Path) -> None:
@@ -172,6 +172,23 @@ def test_wheel_builds_and_imports_outside_the_source_tree(tmp_path: Path) -> Non
     )
     assert consumer_result.returncode == 0, consumer_result.stderr
 
+    py_typed_check = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "from pathlib import Path; import historical_asset_risk as hare; "
+                "assert (Path(hare.__file__).parent / 'py.typed').is_file()"
+            ),
+        ],
+        cwd=tmp_path,
+        env=environment,
+        check=False,
+        capture_output=True,
+        text=True,
+    )
+    assert py_typed_check.returncode == 0, py_typed_check.stderr
+
     installed_tests = tmp_path / "installed_tests"
     nested_pytest_temp = tmp_path / "nested_pytest_temp"
     installed_tests.mkdir()
@@ -185,6 +202,16 @@ def test_wheel_builds_and_imports_outside_the_source_tree(tmp_path: Path) -> Non
         "test_artifacts.py",
         "test_portfolio.py",
         "test_portfolio_cli.py",
+        "test_pnl.py",
+        "test_portfolio_risk.py",
+        "test_portfolio_analytics_cli.py",
+        "test_tail_risk.py",
+        "test_stress.py",
+        "test_tail_analytics_cli.py",
+        "test_public_api.py",
+        "test_consumer_contract.py",
+        "test_reporting.py",
+        "test_visualizations.py",
     ):
         shutil.copy2(repository_root / "tests" / filename, installed_tests / filename)
     test_result = subprocess.run(

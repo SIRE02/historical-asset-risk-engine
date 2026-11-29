@@ -29,6 +29,8 @@ EXPECTED_CSV_ARTIFACTS = {
     "rolling_correlation.csv",
     "rolling_volatility.png",
     "correlation_heatmap.png",
+    "return_kurtosis.png",
+    "return_skewness.png",
     "data_quality_report.json",
     "run_manifest.json",
 }
@@ -87,10 +89,17 @@ def test_complete_csv_analysis_writes_reports_and_source_manifest(
     assert {path.name for path in output_dir.iterdir()} == EXPECTED_CSV_ARTIFACTS
     correlations = pd.read_csv(output_dir / "correlation_matrix.csv", index_col=0)
     assert list(correlations.columns) == list(prices.columns)
+    assert correlations.index.name == "ticker"
+    covariances = pd.read_csv(output_dir / "covariance_matrix.csv", index_col=0)
+    assert covariances.index.name == "ticker"
     manifest = json.loads((output_dir / "run_manifest.json").read_text())
     assert manifest["project"] == "historical-asset-risk-engine"
     assert manifest["project_version"] == __version__
     assert manifest["configuration"] == config.to_dict()
+    assert (
+        manifest["estimation_conventions"]["return_input"]["simple_returns"]
+        == "reported as a separate output only"
+    )
     assert manifest["data_source"]["provider"] == "csv"
     assert manifest["data_source"]["source"] == str(csv_path.resolve())
     assert manifest["data_source"]["observation_count"] == len(prices)
@@ -129,6 +138,11 @@ def test_complete_csv_analysis_writes_reports_and_source_manifest(
         "annualized": False,
     }
     summary = pd.read_csv(output_dir / "return_summary.csv", index_col=0)
+    assert summary.index.name == "ticker"
+    assert pd.api.types.is_integer_dtype(summary["observation_count"])
+    raw_summary_lines = (output_dir / "return_summary.csv").read_text().splitlines()
+    assert raw_summary_lines[0].startswith("ticker,observation_count,")
+    assert all("." not in line.split(",")[1] for line in raw_summary_lines[1:] if line)
     assert {
         "median_return",
         "quantile_0.05",
@@ -414,3 +428,20 @@ def test_cli_converts_expected_failures_to_exit_messages(
 
     with pytest.raises(SystemExit, match="Analysis failed: provider unavailable"):
         cli.main([])
+
+
+def test_cli_rejects_empty_output_dir_and_malformed_existing_manifest(
+    tmp_path: Path,
+) -> None:
+    with pytest.raises(SystemExit, match="OUTPUT_DIR must not be empty"):
+        cli.main(["--output-dir", ""])
+
+    bad_dir = tmp_path / "bad_manifest"
+    bad_dir.mkdir()
+    (bad_dir / "run_manifest.json").write_text("[]", encoding="utf-8")
+    with pytest.raises(ValueError, match="expected a JSON object"):
+        cli._prevent_snapshot_overwrite(bad_dir, None)
+
+    (bad_dir / "run_manifest.json").write_text('{"portfolio": []}', encoding="utf-8")
+    with pytest.raises(ValueError, match="expected 'portfolio' to be a JSON object"):
+        cli._prevent_snapshot_overwrite(bad_dir, None)

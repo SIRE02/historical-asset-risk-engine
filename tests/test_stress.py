@@ -188,3 +188,47 @@ def test_historical_shock_vector_compounds_simple_returns() -> None:
     )
     assert shock["US_SPY"] == pytest.approx(1.1 * 0.9 - 1.0)
     assert shock["US_QQQ"] == pytest.approx(1.0 * 1.2 - 1.0)
+
+
+def test_stress_catalog_rejects_null_and_bool_and_normalizes_int_shocks(
+    tmp_path: Path,
+) -> None:
+    from historical_asset_risk.stress import (
+        InstrumentShock,
+        canonical_scenario_payload,
+        scenario_content_hash,
+    )
+
+    # Int and float shocks must hash identically and round-trip through JSON.
+    int_payload = canonical_scenario_payload(
+        scenario_id="crash",
+        scenario_version="1",
+        name="Crash",
+        kind="hypothetical",
+        description="Full wipeout",
+        shocks=(InstrumentShock("US_SPY", -1),),
+    )
+    float_payload = canonical_scenario_payload(
+        scenario_id="crash",
+        scenario_version="1",
+        name="Crash",
+        kind="hypothetical",
+        description="Full wipeout",
+        shocks=(InstrumentShock("US_SPY", -1.0),),
+    )
+    assert scenario_content_hash(int_payload) == scenario_content_hash(float_payload)
+    int_entry = dict(int_payload, content_hash=scenario_content_hash(int_payload))
+    int_entry["shocks"] = [{"instrument_id": "US_SPY", "simple_return_shock": -1}]
+    loaded = load_stress_catalog(_catalog(tmp_path, [int_entry]))
+    assert loaded[0].shocks[0].simple_return_shock == -1.0
+
+    # JSON null for scenario_id or instrument_id must fail instead of becoming "None".
+    null_id = _scenario_dict("x", {"US_SPY": -0.1})
+    null_id["scenario_id"] = None
+    with pytest.raises(StressScenarioError, match="scenario_id"):
+        load_stress_catalog(_catalog(tmp_path, [null_id]))
+
+    bool_shock = _scenario_dict("bool-shock", {"US_SPY": -0.1})
+    bool_shock["shocks"] = [{"instrument_id": "US_SPY", "simple_return_shock": True}]
+    with pytest.raises(StressScenarioError, match="not a finite number"):
+        load_stress_catalog(_catalog(tmp_path, [bool_shock]))

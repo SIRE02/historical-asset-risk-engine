@@ -45,7 +45,7 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.lock
           python -m build --no-isolation
-      - name: Install wheel into a clean environment
+      - name: Install wheel and sdist into clean environments
         shell: bash
         run: |
           python -m venv "$RUNNER_TEMP/historical-asset-risk-clean"
@@ -53,3 +53,6 @@ jobs:
           cd "$RUNNER_TEMP"
           "$RUNNER_TEMP/historical-asset-risk-clean/bin/python" -c "import historical_asset_risk; from importlib.metadata import version; assert historical_asset_risk.__version__ == version('historical-asset-risk-engine')"
           "$RUNNER_TEMP/historical-asset-risk-clean/bin/historical-asset-risk" --help
+          python -m venv "$RUNNER_TEMP/historical-asset-risk-sdist"
+          "$RUNNER_TEMP/historical-asset-risk-sdist/bin/python" -m pip install "$GITHUB_WORKSPACE"/dist/*.tar.gz
+          "$RUNNER_TEMP/historical-asset-risk-sdist/bin/python" -c "import historical_asset_risk; from importlib.metadata import version; assert historical_asset_risk.__version__ == version('historical-asset-risk-engine')"

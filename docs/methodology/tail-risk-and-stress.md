@@ -3,7 +3,9 @@
 These estimators measure the tail of the released portfolio-loss
 sample and apply named shocks to the same book. They are static
 bounded-sample measurements: no coverage tests, no research splits, no
-next-session forecast records. One-day horizon in the initial release.
+next-session forecast records. VaR/ES use one-session return intervals;
+stress scenarios can compound shocks over multiple sessions.
+Source review: `0.3.0`, 2026-11-29.
 
 The loss sample is `-portfolio_return` (return dimension) and
 `hypothetical_loss` (currency dimension) over every aligned interval in the
@@ -30,6 +32,11 @@ VaR_alpha(L) = L_(ceil(n * alpha))
   loss. VaR and ES carry the same warning because they read the same `m`.
 - **Artifact:** `portfolio_value_at_risk.csv` (frozen columns).
 
+Direct historical VaR/ES calls accept a single observation, but require a
+non-empty one-dimensional finite sample. The normal comparison requires at
+least two observations. The CLI's combined descriptive summary separately
+requires at least four returns per asset.
+
 ## Historical Expected Shortfall
 
 Same equal-mass empirical distribution; upper-tail probability exactly
@@ -40,9 +47,10 @@ ES_alpha(L) = (sum of the largest k losses + delta * L_(n - k)) / m
 ```
 
 - The sum is empty when `k = 0`.
-- `m`, `k`, `delta`, the VaR rank `ceil(n * alpha)` and the small-tail warning
-  are computed in exact rational arithmetic on `alpha` as written (`0.99` is
-  `99/100`). In binary floating point `10 * (1 - 0.80)` is
+- `m`, `k`, `delta`, and the VaR rank `ceil(n * alpha)` use exact rational
+  arithmetic from the shortest decimal representation of the validated float
+  `alpha` (`0.99` becomes `99/100`). The warning uses the resulting tail mass.
+  In binary floating point `10 * (1 - 0.80)` is
   `1.9999999999999996`, so `floor` would drop a full-weight observation, and
   `100 * (1 - 0.99)` is `1.0000000000000009`, which would add a spurious
   boundary observation with weight about `9e-16`.
@@ -88,13 +96,31 @@ for intervals `s` ending no later than `t`, over the configured
 `forecast_id`, research split, or `generation_mode` - it is a risk report of
 dated books, not a forecast store.
 
+The window is a maximum observation count, not a minimum sample requirement.
+CLI confidence defaults to `0.95`; a configured window must be an integer
+of at least two, and omitting it uses all prior available intervals.
+Any non-empty available sample is reported as `measured`, even before the
+configured window fills. An empty sample produces `no_trailing_observations`
+with blank VaR/ES. Rows are in base-currency loss units only; the headline
+tables separately report return and currency dimensions.
+
+The underlying estimators calculate small-tail warnings, but the trailing
+CSV does not store them, and the quality-report warning list covers headline
+samples only. `measured` is therefore not evidence of an adequate tail sample.
+History timestamps and currency consistency are not fully enforced as
+described in [the portfolio boundary](portfolio-contract.md#exposure-history-boundary).
+Date filtering alone does not establish intraday information availability.
+
 - **Artifact:** `trailing_portfolio_tail_risk.csv` (frozen columns).
 
 ## Named historical and hypothetical stress
 
 A scenario has no probability. Scenarios are authored in a catalog JSON
 (`--stress-catalog-path`); each `(scenario_id, scenario_version)` pair is
-immutable and its `content_hash` is re-verified on load.
+intended to remain immutable and its `content_hash` is re-verified on load.
+The loader rejects duplicate pairs within one catalog, but has no registry of
+previously published pairs. Editing content and recomputing its hash can pass;
+version discipline is an authoring responsibility.
 
 - **Historical** scenarios are authored from observed simple returns over an
   explicit session range with `historical_shock_vector`:
@@ -103,10 +129,18 @@ immutable and its `content_hash` is re-verified on load.
   scenario does not change when the price file does. A historical scenario
   must record `session_start` and `session_end`; a hypothetical one gives both
   or neither. Both are exact `YYYY-MM-DD` dates with start no later than end.
+  The helper filters available return-end dates inclusively; it does not
+  enforce full requested-range coverage. The catalog loader checks date
+  syntax/order and content integrity, not that stored shocks reproduce the
+  declared historical period. Independently verify historical provenance when
+  authoring a scenario; a valid hash does not establish it.
 - **Hypothetical** scenarios are explicit `instrument_id` simple-return shocks
   `q[i]`.
-- Every shock is finite and at least `-1`: a simple return cannot fall below
-  a total loss.
+- The catalog loader requires each shock to be finite and at least `-1` and
+  each instrument id to occur once. A direct `StressScenario` construction
+  bypasses this validation. `apply_stress` checks exposure finiteness and held
+  instrument coverage, but does not repeat shock/date/hash validation; pass
+  scenarios obtained from `load_stress_catalog` for that checked path.
 
 Applied to the current as-of currency exposures:
 
@@ -119,10 +153,22 @@ scenario_loss[i] = -scenario_pnl[i]
   with no shock fails. Instrument contributions sum to the portfolio P&L.
   Zero shock gives zero P&L; a short exposure reverses a linear shock.
 - Factor shocks and silent proxies are out of scope.
+- Scenario instruments not held by the book are retained with zero exposure
+  and zero contribution.
 - **Artifacts:** `stress_scenario_catalog.json` (resolved view),
   `stress_test_results.csv`, `stress_contributions.csv` (frozen columns).
 
+The resolved catalog is a summary of scenario identities, dates, and shock
+counts; it omits the full shock vectors and cannot be reloaded as an authoring
+catalog. Keep the input catalog to reproduce scenarios. Instrument shocks used
+in the run are also present in `stress_contributions.csv`.
+
 ## Tests
+
+Source: [`tail_risk.py`](../../src/historical_asset_risk/tail_risk.py),
+[`tail_analytics.py`](../../src/historical_asset_risk/tail_analytics.py),
+[`stress.py`](../../src/historical_asset_risk/stress.py), and the column
+contracts in [`contracts.py`](../../src/historical_asset_risk/contracts.py).
 
 `tests/test_tail_risk.py`, `tests/test_stress.py`,
 `tests/test_tail_analytics_cli.py`, `tests/test_tail_analytics_freeze.py`:

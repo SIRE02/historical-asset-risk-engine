@@ -102,8 +102,10 @@ Use `historical-asset-risk --help` for all CLI options.
 
 ## Configuration
 
-Configuration may be TOML or JSON. TOML may use `[analysis]`; JSON may use a
-top-level object or an `analysis` object.
+Configuration may be TOML or JSON. Either format may place options at top level
+or inside an `[analysis]` / `analysis` table, but not mixed together. `start_date`
+and `end_date` require strict `YYYY-MM-DD` strings (or native TOML `date`
+values).
 
 ```toml
 [analysis]
@@ -220,7 +222,7 @@ reduction.
 | Purpose | Files |
 | --- | --- |
 | Validated prices | `adjusted_prices.csv` |
-| Returns | `simple_returns.csv`, `log_returns.csv`, `return_summary.csv` |
+| Returns | `simple_returns.csv`, `log_returns.csv`, `return_summary.csv`, `return_kurtosis.png`, `return_skewness.png` |
 | Volatility | `volatility_summary.csv`, `rolling_volatility.csv`, `rolling_volatility.png` |
 | Dependence | `covariance_matrix.csv`, `rolling_covariance.csv`, `correlation_matrix.csv`, `rolling_correlation.csv`, `correlation_heatmap.png` |
 | Reproducibility | `data_quality_report.json`, `run_manifest.json` |
@@ -282,13 +284,13 @@ named `instrument_id` simple-return shocks to the current book and writes
 
 ## Example results
 
-These illustrative figures are from an earlier `SPY` / `QQQ` / `TLT` / `GLD`
-run: 1,004 complete-case daily log returns covering January 5, 2021 through
-December 31, 2024, a 21-session trailing window, sample standard deviation
-(`ddof=1`), and square-root-of-time annualization with 252 observations per
-year. `config.example.toml` now uses a longer window; every run writes its own
-`rolling_volatility.png` and `correlation_heatmap.png` for current numbers.
-Results are historical descriptions, not forecasts.
+These figures come directly from `historical-asset-risk --config config.example.toml`:
+`SPY` / `QQQ` / `TLT` / `GLD` over 5,062 complete-case daily log returns (5,063
+aligned trading sessions from November 18, 2004 through December 31, 2024), a
+63-session trailing window, sample standard deviation (`ddof=1`), and
+square-root-of-time annualization with 252 observations per year. Every run
+writes its own `rolling_volatility.png` and `correlation_heatmap.png`. Results
+are historical descriptions, not forecasts.
 
 ![Rolling annualized volatility for SPY, QQQ, TLT, and GLD](assets/readme/rolling_volatility.png)
 
@@ -395,12 +397,13 @@ Unknown columns are rejected. Additional rules:
   directory, including with a run that has no portfolio. A rerun removes
   engine-owned artifacts it no longer writes (for example stress files when
   the catalog is dropped); other files in the directory are left alone.
-- A run writes every file to a staging folder inside the output directory and
-  publishes only once the whole run has succeeded, so a failed run leaves the
-  previous one intact. Publishing moves files one at a time, with the manifest
-  last; it is not a transaction, and nothing locks the directory against a
-  second run. Give each run its own output directory, especially when runs
-  overlap or another program reads the results.
+- A run calculates and stages every file before publishing. A failure before
+  publication leaves the previous run intact. Publishing removes the old
+  manifest, moves files one at a time, and writes the new manifest last; a
+  failure during publication can leave partial files without a manifest.
+  Nothing locks the directory against a second run. Give each run its own
+  output directory, especially when runs overlap or another program reads the
+  results.
 
 ## Python API
 
@@ -411,7 +414,7 @@ python -m pip install "historical-asset-risk-engine @ git+https://github.com/SIR
 ```
 
 Everything re-exported from the top-level `historical_asset_risk` namespace is
-the supported, versioned surface: every pure calculation function, their
+the supported, versioned surface: the exported calculation functions, their
 result and contract dataclasses, the artifact schema registry
 (`ARTIFACT_SCHEMAS`, `ARTIFACT_UNITS`), `load_artifact`, `AnalysisConfig`, the
 CSV readers, and the market calendar. `historical_asset_risk.__all__` is the
@@ -469,8 +472,13 @@ simple_returns = load_artifact(
 For every supported CSV, `load_artifact` requires a recognized filename and a
 matching manifest declaration for schema identity, version, and units. Price and
 return matrices also validate dates, numeric values, and instrument ordering.
-Portfolio artifacts enforce strict columns and relevant manifest identities.
-Summary and dependence tables are not exhaustively validated cell by cell.
+Exact columns are enforced for tables with strict column contracts. Designated
+as-of-book tables also check identity columns present in the file against the
+manifest's book; exposure-history rows are not checked against that primary
+book. `adjusted_prices.csv` is checked against the manifest's price-content hash
+when one is present. Summary and dependence tables are not exhaustively
+validated cell by cell, and numeric-looking identifiers may be changed by pandas
+type inference. See the [artifact validation boundary](docs/methodology/README.md#api-and-artifact-boundaries).
 
 Artifact schemas are experimental. Consumers should explicitly support the
 versions and table shapes they accept.
@@ -498,10 +506,12 @@ snapshot = validate_portfolio_snapshot(
 valuation = value_portfolio(snapshot)
 ```
 
-Immutable data classes and typed exceptions live in
-`historical_asset_risk.contracts`. Copying `src/historical_asset_risk` into another
-repository is unsupported; install the package so versions and dependencies remain
-explicit.
+All supported immutable data classes and typed exceptions are re-exported from
+the top-level `historical_asset_risk` package (portfolio contract types are
+defined in `historical_asset_risk.contracts`, and P&L, covariance, tail-risk,
+and stress types in their respective submodules). Copying
+`src/historical_asset_risk` into another repository is unsupported; install the
+package so versions and dependencies remain explicit.
 
 ## Quality and reproducibility
 
@@ -550,6 +560,21 @@ reports describe the data actually analyzed, not only what was requested.
   permitted use under the [yfinance notice](https://pypi.org/project/yfinance/)
   and [Yahoo API terms](https://legal.yahoo.com/us/en/yahoo/terms/product-atos/apiforydn/index.html).
 - Software and market data have separate licensing considerations.
+- Session-date and timezone checks do not enforce an after-close cutoff.
+  Exposure histories are validated snapshot by snapshot, without enforcing a
+  common portfolio, currency, and calendar against the primary book. Callers
+  must ensure consistent histories and information availability; see
+  [portfolio validation limits](docs/methodology/portfolio-contract.md#exposure-history-boundary).
+- Trailing VaR/ES can use fewer observations than the configured window and
+  omit the headline estimators' small-tail warnings. `measured` does not mean
+  the tail sample is adequate; see [trailing risk](docs/methodology/tail-risk-and-stress.md#trailing-book-var-and-es).
+- A stress-catalog hash verifies content integrity, not historical provenance.
+  Historical shock helpers do not enforce full requested-range coverage, and
+  direct scenario construction bypasses catalog validation. See
+  [stress authoring limits](docs/methodology/tail-risk-and-stress.md#named-historical-and-hypothetical-stress).
+- CSV-provider re-ingestion uses a different float parser from the artifact
+  loader, so replay can change last-bit prices and hashes. Retain original
+  artifacts and provenance; see [price acquisition and cleaning](docs/methodology/descriptive-statistics.md#price-acquisition-and-cleaning).
 
 Expected validation failures exit with a concise `Analysis failed: ...` message.
 

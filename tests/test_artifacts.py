@@ -109,3 +109,69 @@ def test_artifact_loader_requires_exact_manifest_schema_and_identity_order(
     manifest_path.write_text(json.dumps(manifest), encoding="utf-8")
     with pytest.raises(ArtifactSchemaError, match="missing artifact_schemas"):
         load_artifact(artifact_path, manifest_path)
+
+
+def test_book_csv_and_artifact_loaders_reject_truncated_rows_compact_dates_and_bad_json(
+    tmp_path: Path,
+) -> None:
+    from historical_asset_risk.artifacts import read_cash, read_positions
+    from historical_asset_risk.contracts import PortfolioDateError, PortfolioSchemaError
+
+    # Truncated positions rows must fail instead of turning missing fields into "None".
+    truncated = tmp_path / "truncated_positions.csv"
+    truncated.write_text(
+        "portfolio_snapshot_id,portfolio_id,as_of_date,instrument_id,quantity,"
+        "valuation_price,valuation_price_timestamp,valuation_price_source\n"
+        "snap1,p1,2024-01-02,US_SPY,10,100.0,2024-01-02T16:00:00-05:00\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(PortfolioSchemaError, match="missing column"):
+        read_positions(truncated)
+
+    # Extra trailing column on a data row must fail.
+    extra_col = tmp_path / "extra_positions.csv"
+    extra_col.write_text(
+        "portfolio_snapshot_id,portfolio_id,as_of_date,instrument_id,quantity,"
+        "valuation_price,valuation_price_timestamp,valuation_price_source\n"
+        "snap1,p1,2024-01-02,US_SPY,10,100.0,2024-01-02T16:00:00-05:00,close,EXTRA\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(PortfolioSchemaError, match="extra columns"):
+        read_positions(extra_col)
+
+    # Compact YYYYMMDD date in book CSV must be rejected.
+    compact_cash = tmp_path / "compact_cash.csv"
+    compact_cash.write_text(
+        "portfolio_snapshot_id,portfolio_id,as_of_date,as_of_timestamp,"
+        "base_currency,market_calendar_id,market_timezone,cash_amount,cash_source\n"
+        "snap1,p1,20240102,2024-01-02T16:00:00-05:00,USD,XNYS,America/New_York,1000,stmt\n",
+        encoding="utf-8",
+    )
+    with pytest.raises(PortfolioDateError, match="YYYY-MM-DD"):
+        read_cash(compact_cash)
+
+    # Empty CSV and non-object JSON manifest must raise ArtifactSchemaError.
+    empty_csv = tmp_path / "adjusted_prices.csv"
+    empty_csv.write_text("", encoding="utf-8")
+    manifest_path = tmp_path / "run_manifest.json"
+    manifest_path.write_text(
+        json.dumps(
+            {
+                "data_source": {"instruments": ["SPY"]},
+                "artifact_schemas": {
+                    "adjusted_prices.csv": {
+                        "schema_id": ADJUSTED_PRICES_SCHEMA_ID,
+                        "schema_version": TABULAR_ARTIFACT_SCHEMA_VERSION,
+                        "units": ARTIFACT_UNITS["adjusted_prices.csv"],
+                    }
+                },
+            }
+        ),
+        encoding="utf-8",
+    )
+    with pytest.raises(ArtifactSchemaError, match="Could not load"):
+        load_artifact(empty_csv, manifest_path)
+
+    manifest_path.write_text("[]", encoding="utf-8")
+    with pytest.raises(ArtifactSchemaError, match="JSON object"):
+        load_artifact(empty_csv, manifest_path)

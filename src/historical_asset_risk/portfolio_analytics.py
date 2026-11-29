@@ -9,6 +9,7 @@ owns those.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -17,20 +18,10 @@ import pandas as pd
 
 from historical_asset_risk.contracts import (
     HYPOTHETICAL_PNL_COLUMNS,
-    HYPOTHETICAL_PNL_SCHEMA_ID,
-    PORTFOLIO_ALIGNED_SIMPLE_RETURNS_SCHEMA_ID,
     PORTFOLIO_ANALYTICS_SCHEMA_VERSION,
-    PORTFOLIO_CONCENTRATION_SUMMARY_SCHEMA_ID,
-    PORTFOLIO_RISK_CONTRIBUTIONS_SCHEMA_ID,
-    PORTFOLIO_RISK_SUMMARY_SCHEMA_ID,
     PROXY_REALIZED_PNL_COLUMNS,
-    PROXY_REALIZED_PNL_SCHEMA_ID,
     RISK_REALIZATION_CALCULATION_VERSION,
     RISK_REALIZATIONS_COLUMNS,
-    RISK_REALIZATIONS_SCHEMA_ID,
-    SIMPLE_RETURN_CORRELATION_SCHEMA_ID,
-    SIMPLE_RETURN_COVARIANCE_SCHEMA_ID,
-    SIMPLE_RETURN_SUMMARY_SCHEMA_ID,
     Instrument,
     PortfolioValuation,
 )
@@ -52,17 +43,6 @@ from historical_asset_risk.portfolio_risk import (
     simple_return_summary,
 )
 
-PORTFOLIO_ANALYTICS_ARTIFACT_NAMES: tuple[str, ...] = (
-    "portfolio_aligned_simple_returns.csv",
-    "hypothetical_portfolio_pnl.csv",
-    "portfolio_simple_return_covariance.csv",
-    "portfolio_simple_return_correlation.csv",
-    "simple_return_summary.csv",
-    "portfolio_risk_summary.csv",
-    "portfolio_risk_contributions.csv",
-    "portfolio_concentration_summary.csv",
-)
-
 
 @dataclass(frozen=True)
 class PortfolioAnalyticsResult:
@@ -70,8 +50,6 @@ class PortfolioAnalyticsResult:
 
     frames: dict[str, pd.DataFrame]
     """Artifact name -> deterministic frame. Written with ``index=False``."""
-    matrix_frames: frozenset[str]
-    """Frames in ``frames`` that carry a meaningful index column."""
     quality_section: dict[str, Any]
     manifest_section: dict[str, Any]
     summary_lines: tuple[str, ...]
@@ -371,7 +349,9 @@ def compute_portfolio_analytics(
             "observation_count": observation_count,
             "window": "full_aligned_sample",
             "market_calendar_id": cash.market_calendar_id,
-            "condition_number": risk.condition_number,
+            "condition_number": (
+                risk.condition_number if math.isfinite(risk.condition_number) else None
+            ),
             "warning": risk.warning,
             "shrinkage": "none",
             "annualized": False,
@@ -426,37 +406,13 @@ def compute_portfolio_analytics(
 
     return PortfolioAnalyticsResult(
         frames=frames,
-        matrix_frames=frozenset(
-            {
-                "portfolio_simple_return_covariance.csv",
-                "portfolio_simple_return_correlation.csv",
-            }
-        ),
         quality_section=quality_section,
         manifest_section=manifest_section,
         summary_lines=summary_lines,
     )
 
 
-PORTFOLIO_ANALYTICS_SCHEMA_IDS: dict[str, str] = {
-    "portfolio_aligned_simple_returns.csv": (
-        PORTFOLIO_ALIGNED_SIMPLE_RETURNS_SCHEMA_ID
-    ),
-    "hypothetical_portfolio_pnl.csv": HYPOTHETICAL_PNL_SCHEMA_ID,
-    "portfolio_simple_return_covariance.csv": SIMPLE_RETURN_COVARIANCE_SCHEMA_ID,
-    "portfolio_simple_return_correlation.csv": SIMPLE_RETURN_CORRELATION_SCHEMA_ID,
-    "simple_return_summary.csv": SIMPLE_RETURN_SUMMARY_SCHEMA_ID,
-    "portfolio_risk_summary.csv": PORTFOLIO_RISK_SUMMARY_SCHEMA_ID,
-    "portfolio_risk_contributions.csv": PORTFOLIO_RISK_CONTRIBUTIONS_SCHEMA_ID,
-    "portfolio_concentration_summary.csv": PORTFOLIO_CONCENTRATION_SUMMARY_SCHEMA_ID,
-    "proxy_realized_portfolio_pnl.csv": PROXY_REALIZED_PNL_SCHEMA_ID,
-    "risk_realizations.csv": RISK_REALIZATIONS_SCHEMA_ID,
-}
-
-
 __all__ = [
-    "PORTFOLIO_ANALYTICS_ARTIFACT_NAMES",
-    "PORTFOLIO_ANALYTICS_SCHEMA_IDS",
     "PortfolioAnalyticsResult",
     "compute_portfolio_analytics",
 ]

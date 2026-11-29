@@ -240,3 +240,40 @@ def test_risk_alignment_failures_are_specific() -> None:
             _cov(0.04, 0.0, 0.09),
             observations_per_year=252,
         )
+
+
+def test_covariance_ddof_summary_min_rows_and_compound_guards() -> None:
+    from historical_asset_risk.portfolio_risk import (
+        compound_simple_returns,
+        sample_simple_return_covariance,
+        simple_return_summary,
+    )
+
+    sample = pd.DataFrame(
+        {"US_A": [0.01, -0.02], "US_B": [0.02, 0.01]},
+        index=pd.DatetimeIndex(["2024-01-03", "2024-01-04"]),
+    )
+    with pytest.raises(PortfolioCovarianceError, match="non-negative integer"):
+        sample_simple_return_covariance(sample, ddof=-1)
+    with pytest.raises(PortfolioCovarianceError, match="non-negative integer"):
+        sample_simple_return_covariance(sample, ddof=True)
+
+    with pytest.raises(PortfolioCovarianceError, match="at least 2"):
+        simple_return_summary(sample.iloc[:1])
+
+    dup_dates = pd.DataFrame(
+        {"US_A": [0.1, 0.1]},
+        index=pd.DatetimeIndex(["2024-01-03", "2024-01-03"]),
+    )
+    with pytest.raises(
+        PortfolioReturnAlignmentError, match="valid, unique, and ascending"
+    ):
+        compound_simple_returns(dup_dates)
+
+    dup_cols = pd.DataFrame(
+        [[0.01, 0.02], [0.03, 0.04]],
+        index=pd.DatetimeIndex(["2024-01-03", "2024-01-04"]),
+        columns=["US_A", "US_A"],
+    )
+    with pytest.raises(PortfolioReturnAlignmentError, match="duplicate instrument"):
+        compound_simple_returns(dup_cols)

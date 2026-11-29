@@ -119,6 +119,8 @@ _EXPLICITLY_PRIVATE = {
     "build_run_manifest",
     "plot_rolling_volatility",
     "plot_correlation_heatmap",
+    "plot_return_kurtosis",
+    "plot_return_skewness",
     "portfolio_artifact_frames",
 }
 
@@ -141,5 +143,5 @@ def test_infrastructure_is_not_in_the_public_surface() -> None:
 def test_version_is_reported_consistently() -> None:
     from importlib.metadata import version
 
-    assert hare.__version__ == "0.2.1"
+    assert hare.__version__ == "0.3.0"
     assert version("historical-asset-risk-engine") == hare.__version__

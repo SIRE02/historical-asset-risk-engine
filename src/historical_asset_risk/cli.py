@@ -63,6 +63,8 @@ from historical_asset_risk.tail_analytics import (
 )
 from historical_asset_risk.visualizations import (
     plot_correlation_heatmap,
+    plot_return_kurtosis,
+    plot_return_skewness,
     plot_rolling_volatility,
 )
 
@@ -100,16 +102,16 @@ def _parser() -> argparse.ArgumentParser:
         type=float,
         help="Daily log-return target used by downside deviation",
     )
-    parser.add_argument("--output-dir", type=Path)
-    parser.add_argument("--csv-path", type=Path)
-    parser.add_argument("--instrument-registry-path", type=Path)
-    parser.add_argument("--positions-path", type=Path)
-    parser.add_argument("--cash-path", type=Path)
-    parser.add_argument("--positions-history-path", type=Path)
-    parser.add_argument("--cash-history-path", type=Path)
+    parser.add_argument("--output-dir")
+    parser.add_argument("--csv-path")
+    parser.add_argument("--instrument-registry-path")
+    parser.add_argument("--positions-path")
+    parser.add_argument("--cash-path")
+    parser.add_argument("--positions-history-path")
+    parser.add_argument("--cash-history-path")
     parser.add_argument("--tail-risk-confidence-level", type=float)
     parser.add_argument("--tail-risk-window", type=int)
-    parser.add_argument("--stress-catalog-path", type=Path)
+    parser.add_argument("--stress-catalog-path")
     return parser
 
 
@@ -235,11 +237,26 @@ def _prevent_snapshot_overwrite(
         return
     try:
         existing = json.loads(manifest_path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError) as exc:
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
         raise ValueError(
             f"Cannot verify the existing portfolio run manifest {manifest_path}: {exc}"
         ) from exc
-    existing_id = existing.get("portfolio", {}).get("exposure_snapshot_id")
+    if not isinstance(existing, dict):
+        raise ValueError(
+            f"Cannot verify the existing portfolio run manifest {manifest_path}: "
+            "expected a JSON object."
+        )
+    portfolio_section = existing.get("portfolio")
+    if portfolio_section is not None and not isinstance(portfolio_section, dict):
+        raise ValueError(
+            f"Cannot verify the existing portfolio run manifest {manifest_path}: "
+            "expected 'portfolio' to be a JSON object."
+        )
+    existing_id = (
+        portfolio_section.get("exposure_snapshot_id")
+        if portfolio_section is not None
+        else None
+    )
     new_id = portfolio.exposure_snapshot_id if portfolio is not None else None
     # A run without a book counts as different: it would remove the earlier
     # run's portfolio artifacts as stale.
@@ -289,6 +306,7 @@ def run_analysis(
     loaded_portfolio = _load_and_value_portfolio(config)
     portfolio = loaded_portfolio[0] if loaded_portfolio is not None else None
     registry_instruments = loaded_portfolio[1] if loaded_portfolio is not None else ()
+    _prevent_snapshot_overwrite(config.output_dir, portfolio)
     exposure_history = (
         _load_exposure_history(config, registry_instruments)
         if loaded_portfolio is not None
@@ -372,7 +390,6 @@ def run_analysis(
         )
 
     output_dir = config.output_dir
-    _prevent_snapshot_overwrite(output_dir, portfolio)
     output_dir.mkdir(parents=True, exist_ok=True)
     artifacts = [
         "adjusted_prices.csv",
@@ -387,6 +404,8 @@ def run_analysis(
         "rolling_correlation.csv",
         "rolling_volatility.png",
         "correlation_heatmap.png",
+        "return_kurtosis.png",
+        "return_skewness.png",
         "data_quality_report.json",
         "run_manifest.json",
     ]
@@ -417,11 +436,13 @@ def run_analysis(
         prices.to_csv(staging_dir / "adjusted_prices.csv", index_label="date")
         simple_returns.to_csv(staging_dir / "simple_returns.csv", index_label="date")
         log_returns.to_csv(staging_dir / "log_returns.csv", index_label="date")
-        return_summary.to_csv(staging_dir / "return_summary.csv")
+        return_summary.to_csv(staging_dir / "return_summary.csv", index_label="ticker")
         vol_summary.to_csv(staging_dir / "volatility_summary.csv")
         rolling.to_csv(staging_dir / "rolling_volatility.csv", index_label="date")
-        covariances.to_csv(staging_dir / "covariance_matrix.csv")
-        correlations.to_csv(staging_dir / "correlation_matrix.csv")
+        covariances.to_csv(staging_dir / "covariance_matrix.csv", index_label="ticker")
+        correlations.to_csv(
+            staging_dir / "correlation_matrix.csv", index_label="ticker"
+        )
         rolling_covariances.to_csv(
             staging_dir / "rolling_covariance.csv", index_label=["date", "ticker"]
         )
@@ -432,6 +453,12 @@ def run_analysis(
             rolling, staging_dir / "rolling_volatility.png", config.rolling_window
         )
         plot_correlation_heatmap(correlations, staging_dir / "correlation_heatmap.png")
+        plot_return_kurtosis(
+            log_returns, return_summary, staging_dir / "return_kurtosis.png"
+        )
+        plot_return_skewness(
+            log_returns, return_summary, staging_dir / "return_skewness.png"
+        )
         quality_report = dict(market_data.quality_report)
         if portfolio is not None:
             for name, frame in portfolio_artifact_frames(portfolio).items():

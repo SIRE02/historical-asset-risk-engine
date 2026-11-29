@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from functools import cache
 
 from historical_asset_risk.contracts import PortfolioCalendarError
@@ -96,6 +96,31 @@ def _holidays(year: int) -> frozenset[date]:
     return frozenset(holidays)
 
 
+def _as_session_date(value: date) -> date:
+    """Normalize a calendar date or midnight naive datetime/Timestamp to ``date``."""
+    if isinstance(value, datetime):
+        normalized = value.date()
+        if type(normalized) is not date:
+            raise PortfolioCalendarError(
+                f"Expected a valid session date; received {value!r}."
+            )
+        if (
+            value.tzinfo is not None
+            or value.hour
+            or value.minute
+            or value.second
+            or value.microsecond
+        ):
+            raise PortfolioCalendarError(
+                "Expected a session date without a time of day or timezone; "
+                f"received {value!r}."
+            )
+        return normalized
+    if type(value) is not date:
+        raise PortfolioCalendarError(f"Expected a calendar date; received {value!r}.")
+    return value
+
+
 @dataclass(frozen=True)
 class MarketCalendar:
     """Resolved offline market calendar contract."""
@@ -106,16 +131,16 @@ class MarketCalendar:
     market_timezone: str = SUPPORTED_MARKET_TIMEZONE
 
     def is_session(self, session_date: date) -> bool:
-        if not _FIRST_YEAR <= session_date.year <= _LAST_YEAR:
+        day = _as_session_date(session_date)
+        if not _FIRST_YEAR <= day.year <= _LAST_YEAR:
             raise PortfolioCalendarError(
                 f"{self.calendar_id} calendar {self.version} supports years "
-                f"{_FIRST_YEAR} through {_LAST_YEAR}; received {session_date}."
+                f"{_FIRST_YEAR} through {_LAST_YEAR}; received {day}."
             )
         return (
-            session_date.weekday() < 5
-            and session_date
-            not in (_holidays(session_date.year) | _holidays(session_date.year + 1))
-            and session_date not in _SPECIAL_CLOSURES
+            day.weekday() < 5
+            and day not in _holidays(day.year)
+            and day not in _SPECIAL_CLOSURES
         )
 
     def require_consecutive_sessions(self, observed: Iterable[date]) -> None:
@@ -126,7 +151,7 @@ class MarketCalendar:
         fails on a hole in one instrument; a session missing from every
         instrument leaves no hole to see, so only the calendar can catch it.
         """
-        ordered = sorted(set(observed))
+        ordered = sorted({_as_session_date(day) for day in observed})
         non_sessions = [day for day in ordered if not self.is_session(day)]
         if non_sessions:
             examples = ", ".join(day.isoformat() for day in non_sessions[:3])
@@ -161,7 +186,8 @@ class MarketCalendar:
         date ``t`` is aligned to the next valid session on this calendar, not
         necessarily the next civil day.
         """
-        candidate = session_date + timedelta(days=1)
+        base_day = _as_session_date(session_date)
+        candidate = base_day + timedelta(days=1)
         # A single week never contains more than the weekend plus a short run of
         # holidays; the supported-year guard in ``is_session`` bounds the search.
         for _ in range(10):
@@ -170,7 +196,7 @@ class MarketCalendar:
             candidate += timedelta(days=1)
         raise PortfolioCalendarError(
             f"No {self.calendar_id} session found within 10 days after "
-            f"{session_date.isoformat()}."
+            f"{base_day.isoformat()}."
         )
 
 

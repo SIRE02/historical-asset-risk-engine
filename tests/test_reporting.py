@@ -68,3 +68,33 @@ def test_installed_copy_reports_dirty_state_as_unknown(monkeypatch) -> None:
 
     assert reporting._git_worktree_dirty() is None
     run.assert_not_called()
+
+
+def test_persist_run_manifest_rejects_non_finite_json_and_ignores_venv_parent(
+    tmp_path: Path, monkeypatch
+) -> None:
+    import pytest
+
+    with pytest.raises(ValueError):
+        reporting.persist_run_manifest(
+            {"condition_number": float("inf")}, tmp_path / "run_manifest.json"
+        )
+
+    # A wheel installed in a .venv inside a checkout must not match the checkout root.
+    fake_repo = tmp_path / "repo"
+    (fake_repo / ".git").mkdir(parents=True)
+    (fake_repo / "pyproject.toml").write_text(
+        'name = "historical-asset-risk-engine"\n', encoding="utf-8"
+    )
+    venv_mod = (
+        fake_repo
+        / ".venv"
+        / "lib"
+        / "site-packages"
+        / "historical_asset_risk"
+        / "reporting.py"
+    )
+    venv_mod.parent.mkdir(parents=True)
+    venv_mod.write_text("", encoding="utf-8")
+    monkeypatch.setattr(reporting, "__file__", str(venv_mod))
+    assert reporting._source_repository_root() is None

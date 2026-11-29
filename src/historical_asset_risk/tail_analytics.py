@@ -44,13 +44,6 @@ from historical_asset_risk.tail_risk import (
     normal_var,
 )
 
-TAIL_ANALYTICS_CORE_ARTIFACT_NAMES: tuple[str, ...] = (
-    "portfolio_value_at_risk.csv",
-    "portfolio_expected_shortfall.csv",
-    "portfolio_expected_shortfall_tail_weights.csv",
-    "tail_risk_comparison.csv",
-)
-
 _DIMENSIONS = (
     ("return", "return_decimal"),
     ("currency", "base_currency"),
@@ -373,7 +366,12 @@ def _trailing_tail_risk(
         "manifest": {
             "status": "computed",
             "window": window if window is not None else "trailing_to_date",
-            "keyed_by": ["as_of_date", "exposure_snapshot_id", "window", "confidence"],
+            "keyed_by": [
+                "as_of_date",
+                "exposure_snapshot_id",
+                "window",
+                "confidence_level",
+            ],
             "record_count": len(rows),
             "not_a_forecast_store": True,
         },
@@ -474,7 +472,6 @@ def _stress_artifacts(
 
 
 __all__ = [
-    "TAIL_ANALYTICS_CORE_ARTIFACT_NAMES",
     "TailAnalyticsResult",
     "compute_tail_analytics",
 ]

@@ -329,6 +329,24 @@ def test_xnys_does_not_observe_saturday_new_year_on_preceding_friday() -> None:
     assert calendar.is_session(date(2027, 12, 31))
 
 
+def test_market_calendar_handles_timestamps_and_rejects_intraday_datetimes() -> None:
+    import pandas as pd
+
+    calendar = resolve_market_calendar("XNYS")
+    # Midnight Timestamp / datetime must still recognize holidays.
+    assert not calendar.is_session(pd.Timestamp("2024-12-25"))
+    assert not calendar.is_session(datetime(2024, 12, 25, 0, 0))
+    assert calendar.next_session(pd.Timestamp("2024-12-24")) == date(2024, 12, 26)
+    calendar.require_consecutive_sessions(
+        pd.DatetimeIndex(["2024-12-24", "2024-12-26"])
+    )
+
+    with pytest.raises(PortfolioCalendarError, match="without a time of day"):
+        calendar.is_session(datetime(2024, 12, 24, 10, 30))
+    with pytest.raises(PortfolioCalendarError, match="valid session date"):
+        calendar.is_session(pd.NaT)  # type: ignore[arg-type]
+
+
 def test_registry_rows_the_book_does_not_hold_are_not_eligibility_checked(
     instruments: tuple[Instrument, ...],
     positions: tuple[Position, ...],
@@ -400,3 +418,47 @@ def test_invalid_position_numbers_fail_explicitly(
             (cash,),
             ("SPY", "QQQ"),
         )
+
+
+def test_empty_market_universe_bool_and_int_float_snapshot_id_consistency(
+    instruments: tuple[Instrument, ...],
+    positions: tuple[Position, ...],
+    cash: Cash,
+) -> None:
+    from historical_asset_risk.contracts import PortfolioCashError
+    from historical_asset_risk.portfolio import exposure_snapshot_id
+
+    # An explicitly empty market-data universe must fail for all held tickers.
+    with pytest.raises(PortfolioIdentifierError, match="missing from the selected"):
+        validate_portfolio_snapshot(instruments, positions, (cash,), [])
+
+    # Booleans must be rejected for numeric portfolio fields.
+    with pytest.raises(PortfolioQuantityError):
+        validate_portfolio_snapshot(
+            instruments, (replace(positions[0], quantity=True),), (cash,), ("SPY",)
+        )
+    with pytest.raises(PortfolioPriceError):
+        validate_portfolio_snapshot(
+            instruments,
+            (replace(positions[0], valuation_price=True),),
+            (cash,),
+            ("SPY",),
+        )
+    with pytest.raises(PortfolioCashError):
+        validate_portfolio_snapshot(
+            instruments, positions, (replace(cash, cash_amount=False),), ("SPY", "QQQ")
+        )
+
+    # Identical int vs float numeric inputs must yield the same exposure_snapshot_id.
+    int_positions = tuple(
+        replace(p, quantity=int(p.quantity), valuation_price=int(p.valuation_price))
+        for p in positions
+    )
+    int_cash = replace(cash, cash_amount=int(cash.cash_amount))
+    float_snap = validate_portfolio_snapshot(
+        instruments, positions, (cash,), ("SPY", "QQQ")
+    )
+    int_snap = validate_portfolio_snapshot(
+        instruments, int_positions, (int_cash,), ("SPY", "QQQ")
+    )
+    assert exposure_snapshot_id(int_snap) == exposure_snapshot_id(float_snap)

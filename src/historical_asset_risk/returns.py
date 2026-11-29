@@ -64,6 +64,8 @@ def summarize_returns(
     """Describe daily log returns using explicit empirical estimators."""
     if log_returns.empty:
         raise ValueError("Log returns are required for distribution statistics.")
+    if np.isinf(log_returns.to_numpy(dtype=float)).any():
+        raise ValueError("Log returns must be finite.")
     observation_counts = log_returns.count()
     insufficient = observation_counts.loc[
         observation_counts < MINIMUM_RETURN_SUMMARY_OBSERVATIONS
@@ -90,6 +92,8 @@ def summarize_returns(
             "min": "minimum_return",
         }
     )
+    summary["observation_count"] = observation_counts.astype("int64")
+    summary.index.name = "ticker"
     empirical_quantiles = log_returns.quantile(
         list(probabilities), axis="index", interpolation=method
     )

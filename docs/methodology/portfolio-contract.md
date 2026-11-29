@@ -1,8 +1,9 @@
 # Portfolio contract, valuation, and exposure
 
-Released in `v0.1.0`. Defines exactly what a portfolio is before any P&L or
-risk calculation. One immutable snapshot is processed at a time; a collection
+Defines exactly what a portfolio is before any P&L or risk calculation.
+One immutable snapshot is processed at a time; a collection
 of snapshots (P&L and tail-risk histories) reuses this same row schema.
+Source review: `0.3.0`, 2026-11-29.
 
 ## Input contracts
 
@@ -17,8 +18,21 @@ a valid explicit record.
 The engine rejects missing / non-finite quantities and prices, zero
 quantities, non-positive prices, mixed currencies / calendars / timezones,
 timestamps inconsistent with the session, unknown instrument ids, duplicate
-identifiers, reused snapshot ids for different content, and unsupported
+identifiers within a snapshot, and unsupported
 instrument types (including leveraged or inverse ETFs).
+
+At least one position and a non-empty registry are required. A cash-only
+snapshot cannot be loaded through this validation path. Eligibility is checked
+from declared registry metadata, not independently verified against a market
+reference database. Cash may be positive, negative, or zero.
+
+The built-in calendar supports only `XNYS`, `America/New_York`, years
+1990-2035, version `xnys-1990-2035.2`. It defines session dates, holidays, and
+special closures, not opening/closing times or early closes. Timestamps must
+be timezone-aware, have the market's UTC offset, fall on the snapshot's local
+session date, and have valuation time no later than `as_of_timestamp`.
+**A timestamp before the session close is currently accepted.** These checks
+do not establish that a same-session adjusted close was known at that time.
 
 A portfolio run also requires the aligned adjusted-price dates to be
 consecutive sessions on the portfolio calendar. A price on a non-session, or a
@@ -54,15 +68,52 @@ instruments does not change it; changing material content does. Scaling
 quantities and cash by the same positive factor scales currency values by that
 factor and leaves weights and ratios unchanged.
 
+The id includes timestamps, source labels, calendar version, and contract
+versions as well as economic exposures. It is not an identity of quantities
+alone. The CLI refuses a different derived exposure id in an output folder
+whose existing manifest identifies a portfolio run. This is a local overwrite
+guard, not a global registry preventing reuse of a supplied
+`portfolio_snapshot_id` across folders or history files.
+
+## Exposure-history boundary
+
+History CSVs use the same position/cash columns. The CLI groups by
+`portfolio_snapshot_id`, validates each group with exactly one matching cash
+row against the selected market tickers, rejects cash groups without
+positions, and sorts snapshots by `as_of_date`. Proxy P&L then rejects
+duplicate dates.
+
+Each group is internally checked, but the loader does not require every
+history snapshot to share the primary book's `portfolio_id`, base currency,
+or calendar. Later analytics use the primary book's calendar, and the reduced
+history object does not retain base currency or timestamps. Supply one
+consistent portfolio, currency, calendar, and after-close history yourself;
+the current checks do not enforce all of that requirement. See
+[P&L](pnl-and-covariance-risk.md) and [trailing risk](tail-risk-and-stress.md).
+
 ## Outputs
 
 `validated_instruments.csv`, `validated_positions.csv`,
 `portfolio_valuation.csv`, `portfolio_exposure_summary.csv`, plus portfolio
 sections in the data-quality report and run manifest.
 
+In `data_quality_report.json`, `portfolio.missing_market_data_instruments` and
+`portfolio.validation_exceptions` are always empty lists (`[]`) on a completed
+run: missing market data for a held ticker or any portfolio validation failure
+aborts the run before outputs are written. Both keys are retained for schema
+compatibility.
+
 ## Tests
+
+Source: [`contracts.py`](../../src/historical_asset_risk/contracts.py),
+[`portfolio.py`](../../src/historical_asset_risk/portfolio.py),
+[`market_calendar.py`](../../src/historical_asset_risk/market_calendar.py),
+[`artifacts.py`](../../src/historical_asset_risk/artifacts.py), and
+[`cli.py`](../../src/historical_asset_risk/cli.py).
 
 `tests/test_portfolio.py`, `tests/test_portfolio_cli.py`,
 `tests/test_artifacts.py`: hand-calculated long-only and long/short books,
 reconciliation invariants, identity stability, scaling invariance,
-non-positive-NAV failure, and every rejection path with a specific message.
+non-positive-NAV failure, session gaps, and specific validation failures.
+These tests do not establish an enforced after-close cutoff or global
+snapshot-id uniqueness.

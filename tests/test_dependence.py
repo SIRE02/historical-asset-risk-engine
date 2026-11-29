@@ -131,3 +131,24 @@ def test_dependence_requires_two_complete_observations() -> None:
     returns = pd.DataFrame({"AAA": [1.0], "BBB": [2.0]})
     with pytest.raises(ValueError, match="At least two complete"):
         covariance_matrix(returns)
+
+
+def test_rolling_dependence_rejects_descending_and_extreme_pairs_checks_labels() -> (
+    None
+):
+    from historical_asset_risk.correlation import extreme_correlation_pairs
+
+    descending = pd.DataFrame(
+        {"AAA": [0.01, 0.02, 0.03], "BBB": [0.03, 0.02, 0.01]},
+        index=pd.to_datetime(["2024-01-05", "2024-01-04", "2024-01-03"]),
+    )
+    with pytest.raises(ValueError, match="unique and ascending"):
+        rolling_covariance(descending, rolling_window=2)
+    with pytest.raises(ValueError, match="unique and ascending"):
+        rolling_correlation(descending, rolling_window=2)
+
+    misaligned = pd.DataFrame(
+        [[0.2, 1.0], [1.0, 0.2]], index=["AAA", "BBB"], columns=["BBB", "AAA"]
+    )
+    with pytest.raises(ValueError, match="identically ordered"):
+        extreme_correlation_pairs(misaligned)

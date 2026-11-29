@@ -218,7 +218,19 @@ def test_normal_variants_require_two_observations() -> None:
 
 
 def test_empty_and_non_finite_samples_fail() -> None:
+    import pandas as pd
+
     with pytest.raises(TailRiskError, match="non-empty"):
         historical_var([], 0.95)
     with pytest.raises(TailRiskError, match="non-finite"):
         historical_es([1.0, float("inf"), 2.0], 0.95)
+    with pytest.raises(TailRiskError, match="1-D sequence"):
+        historical_var("123", 0.95)  # type: ignore[arg-type]
+    with pytest.raises(TailRiskError, match="1-D sequence"):
+        historical_var(pd.DataFrame({0: [1.0, 2.0], 1: [3.0, 4.0]}), 0.95)
+    with pytest.raises(TailRiskError, match="numeric"):
+        historical_var(["abc"], 0.95)  # type: ignore[list-item]
+    with pytest.raises(TailRiskError, match="numeric"):
+        historical_var([True, False], 0.95)
+    with pytest.raises(TailRiskError, match="number"):
+        historical_var([1.0, 2.0], True)  # type: ignore[arg-type]

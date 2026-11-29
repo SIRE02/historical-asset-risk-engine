@@ -122,6 +122,18 @@ def _normalize_contracts(
             ),
             portfolio_id=_required_text(position.portfolio_id, "portfolio_id"),
             instrument_id=_required_text(position.instrument_id, "instrument_id"),
+            quantity=(
+                float(position.quantity)
+                if isinstance(position.quantity, int)
+                and not isinstance(position.quantity, bool)
+                else position.quantity
+            ),
+            valuation_price=(
+                float(position.valuation_price)
+                if isinstance(position.valuation_price, int)
+                and not isinstance(position.valuation_price, bool)
+                else position.valuation_price
+            ),
             valuation_price_source=_required_text(
                 position.valuation_price_source, "valuation_price_source"
             ),
@@ -148,7 +160,11 @@ def _normalize_contracts(
                 cash.market_calendar_id, "market_calendar_id", upper=True
             ),
             market_timezone=_required_text(cash.market_timezone, "market_timezone"),
-            cash_amount=0.0 if cash.cash_amount == 0 else cash.cash_amount,
+            cash_amount=(
+                cash.cash_amount
+                if isinstance(cash.cash_amount, bool)
+                else (0.0 if cash.cash_amount == 0 else float(cash.cash_amount))
+            ),
             cash_source=_required_text(cash.cash_source, "cash_source"),
         )
         for cash in cash_records
@@ -156,9 +172,11 @@ def _normalize_contracts(
     return normalized_instruments, normalized_positions, normalized_cash
 
 
-def _normalized_market_universe(values: Sequence[str] | None) -> tuple[str, ...]:
+def _normalized_market_universe(
+    values: Sequence[str] | None,
+) -> tuple[str, ...] | None:
     if values is None:
-        return ()
+        return None
     normalized = tuple(str(value).strip().upper() for value in values)
     if any(not value for value in normalized):
         raise PortfolioIdentifierError(
@@ -280,7 +298,7 @@ def validate_portfolio_snapshot(
         raise PortfolioTimestampError(
             "as_of_timestamp must belong to the declared as_of_date in market_timezone."
         )
-    if not math.isfinite(cash.cash_amount):
+    if isinstance(cash.cash_amount, bool) or not math.isfinite(cash.cash_amount):
         raise PortfolioCashError("cash_amount must be finite.")
 
     held_ids: list[str] = []
@@ -297,12 +315,20 @@ def validate_portfolio_snapshot(
         # list other instruments (another currency, a leveraged ETF) that this
         # snapshot never values; only their identifiers must stay unique.
         _validate_held_instrument(instrument, cash)
-        if not math.isfinite(position.quantity) or position.quantity == 0:
+        if (
+            isinstance(position.quantity, bool)
+            or not math.isfinite(position.quantity)
+            or position.quantity == 0
+        ):
             raise PortfolioQuantityError(
                 f"Position quantity for {position.instrument_id!r} must be finite "
                 "and non-zero."
             )
-        if not math.isfinite(position.valuation_price) or position.valuation_price <= 0:
+        if (
+            isinstance(position.valuation_price, bool)
+            or not math.isfinite(position.valuation_price)
+            or position.valuation_price <= 0
+        ):
             raise PortfolioPriceError(
                 f"valuation_price for {position.instrument_id!r} must be finite "
                 "and strictly positive."
@@ -334,8 +360,10 @@ def validate_portfolio_snapshot(
         held_instruments.append(instrument)
 
     universe = _normalized_market_universe(market_data_instruments)
-    missing = tuple(
-        ticker for ticker in held_tickers if universe and ticker not in universe
+    missing = (
+        tuple(ticker for ticker in held_tickers if ticker not in universe)
+        if universe is not None
+        else ()
     )
     if missing:
         details = ", ".join(missing)
@@ -343,7 +371,11 @@ def validate_portfolio_snapshot(
             "Held instruments are missing from the selected market-data universe: "
             f"{details}."
         )
-    extras = tuple(ticker for ticker in universe if ticker not in set(held_tickers))
+    extras = (
+        tuple(ticker for ticker in universe if ticker not in set(held_tickers))
+        if universe is not None
+        else ()
+    )
     reconciliation = PortfolioReconciliation(
         held_instrument_ids=tuple(held_ids),
         held_provider_tickers=tuple(held_tickers),

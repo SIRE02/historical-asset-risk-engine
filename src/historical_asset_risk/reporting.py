@@ -58,7 +58,13 @@ def _installed_vcs_commit() -> str | None:
 
 def _source_repository_root() -> Path | None:
     """Locate this package's source checkout without consulting the caller's cwd."""
-    for candidate in Path(__file__).resolve().parents:
+    module_path = Path(__file__).resolve()
+    for candidate in module_path.parents:
+        expected_module = (
+            candidate / "src" / "historical_asset_risk" / "reporting.py"
+        ).resolve()
+        if module_path != expected_module:
+            continue
         pyproject = candidate / "pyproject.toml"
         if not (candidate / ".git").exists() or not pyproject.is_file():
             continue
@@ -143,6 +149,7 @@ def build_run_manifest(
             config.quantiles,
             config.quantile_method,
             config.downside_target,
+            portfolio_enabled=portfolio is not None,
         ),
         "data_source": {
             "provider": market_data.payload.provider,
@@ -238,7 +245,9 @@ def build_run_manifest(
 
 def persist_run_manifest(manifest: dict[str, Any], path: Path) -> None:
     """Write a deterministic, human-readable JSON manifest."""
-    path.write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+    path.write_text(
+        json.dumps(manifest, indent=2, allow_nan=False) + "\n", encoding="utf-8"
+    )
 
 
 __all__ = ["build_run_manifest", "persist_run_manifest"]
