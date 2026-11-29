@@ -3,7 +3,7 @@
 Defines exactly what a portfolio is before any P&L or risk calculation.
 One immutable snapshot is processed at a time; a collection
 of snapshots (P&L and tail-risk histories) reuses this same row schema.
-Source review: `0.2.1` / `1665ca1`, 2026-11-29.
+Source review: `0.3.0`, 2026-11-29.
 
 ## Input contracts
 

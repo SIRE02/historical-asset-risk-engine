@@ -5,7 +5,7 @@ sample and apply named shocks to the same book. They are static
 bounded-sample measurements: no coverage tests, no research splits, no
 next-session forecast records. VaR/ES use one-session return intervals;
 stress scenarios can compound shocks over multiple sessions.
-Source review: `0.2.1` / `1665ca1`, 2026-11-29.
+Source review: `0.3.0`, 2026-11-29.
 
 The loss sample is `-portfolio_return` (return dimension) and
 `hypothetical_loss` (currency dimension) over every aligned interval in the

@@ -4,7 +4,11 @@ All notable changes to `historical-asset-risk-engine`. The project uses
 semantic versioning; while the version is `0.x`, minor bumps may add contracts
 but do not change the meaning of a frozen consumer artifact.
 
-## Unreleased
+## 0.3.0
+
+Return-shape charts, PEP 561 typing support, CSV/manifest polish, and broad
+input-validation hardening. All five frozen `v0.1.1` consumer contracts keep
+their schema ids, `"1.experimental"` version, units, and required columns/keys.
 
 ### Added
 
