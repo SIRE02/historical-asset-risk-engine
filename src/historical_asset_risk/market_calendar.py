@@ -6,6 +6,7 @@ from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
 from functools import cache
+from zoneinfo import ZoneInfo
 
 from historical_asset_risk.contracts import PortfolioCalendarError
 
@@ -96,6 +97,22 @@ def _holidays(year: int) -> frozenset[date]:
     return frozenset(holidays)
 
 
+@cache
+def _early_close_dates(year: int) -> frozenset[date]:
+    """Return scheduled NYSE 13:00 America/New_York early-close session dates."""
+    holidays = _holidays(year)
+    candidates = {
+        _nth_weekday(year, 11, 3, 4) + timedelta(days=1),  # Day after Thanksgiving
+        date(year, 7, 3),  # Day before Independence Day (when open)
+        date(year, 12, 24),  # Christmas Eve (when open)
+    }
+    return frozenset(
+        day
+        for day in candidates
+        if day.weekday() < 5 and day not in holidays and day not in _SPECIAL_CLOSURES
+    )
+
+
 def _as_session_date(value: date) -> date:
     """Normalize a calendar date or midnight naive datetime/Timestamp to ``date``."""
     if isinstance(value, datetime):
@@ -141,6 +158,23 @@ class MarketCalendar:
             day.weekday() < 5
             and day not in _holidays(day.year)
             and day not in _SPECIAL_CLOSURES
+        )
+
+    def session_close_time(self, session_date: date) -> datetime:
+        """Return the timezone-aware official closing timestamp for a valid session."""
+        day = _as_session_date(session_date)
+        if not self.is_session(day):
+            raise PortfolioCalendarError(
+                f"{day.isoformat()} is not a valid {self.calendar_id} market session."
+            )
+        close_hour = 13 if day in _early_close_dates(day.year) else 16
+        return datetime(
+            day.year,
+            day.month,
+            day.day,
+            close_hour,
+            0,
+            tzinfo=ZoneInfo(self.market_timezone),
         )
 
     def require_consecutive_sessions(self, observed: Iterable[date]) -> None:

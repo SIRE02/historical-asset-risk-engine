@@ -24,6 +24,7 @@ import math
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
+from types import MappingProxyType
 from typing import Any
 
 import numpy as np
@@ -364,6 +365,10 @@ class ProxyExposureSnapshot:
     market_calendar_id: str
     currency_exposures: Mapping[str, float]
 
+    def __post_init__(self) -> None:
+        copied = {str(key): value for key, value in self.currency_exposures.items()}
+        object.__setattr__(self, "currency_exposures", MappingProxyType(copied))
+
 
 def proxy_realized_pnl(
     exposure_history: Sequence[ProxyExposureSnapshot],
@@ -392,6 +397,19 @@ def proxy_realized_pnl(
         raise PortfolioReturnAlignmentError(
             "The exposure history has duplicate as_of_date snapshots."
         )
+    portfolio_ids = {snap.portfolio_id for snap in ordered}
+    if len(portfolio_ids) != 1:
+        raise PortfolioReturnAlignmentError(
+            "Exposure-history snapshots must belong to a single portfolio_id; "
+            f"found {', '.join(sorted(portfolio_ids))}."
+        )
+    for snap in ordered:
+        if snap.market_calendar_id != aligned_returns.market_calendar_id:
+            raise PortfolioCalendarError(
+                f"Exposure-history snapshot {snap.portfolio_snapshot_id!r} uses "
+                f"market_calendar_id {snap.market_calendar_id!r}, expected "
+                f"{aligned_returns.market_calendar_id!r}."
+            )
 
     matrix = aligned_returns.matrix
     end_positions = {pd.Timestamp(item): item for item in matrix.index}

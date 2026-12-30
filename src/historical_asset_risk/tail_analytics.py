@@ -7,6 +7,7 @@ file writing and no market-data acquisition; the CLI owns those.
 
 from __future__ import annotations
 
+import math
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any
@@ -24,6 +25,9 @@ from historical_asset_risk.contracts import (
     TAIL_RISK_COMPARISON_COLUMNS,
     TRAILING_TAIL_RISK_COLUMNS,
     Instrument,
+    PortfolioCalendarError,
+    PortfolioIdentifierError,
+    PortfolioReturnAlignmentError,
     PortfolioValuation,
 )
 from historical_asset_risk.pnl import (
@@ -225,6 +229,7 @@ def compute_tail_analytics(
         registry_instruments or snapshot.instruments,
         simple_returns,
         price_index,
+        portfolio_id=cash.portfolio_id,
         market_calendar_id=cash.market_calendar_id,
         data_snapshot_id=data_snapshot_id,
         confidence_level=alpha,
@@ -291,6 +296,7 @@ def _trailing_tail_risk(
     simple_returns: pd.DataFrame,
     price_index: pd.DatetimeIndex,
     *,
+    portfolio_id: str,
     market_calendar_id: str,
     data_snapshot_id: str,
     confidence_level: float,
@@ -298,10 +304,32 @@ def _trailing_tail_risk(
 ) -> dict[str, Any] | None:
     if not exposure_history:
         return None
+    if window is not None and (
+        isinstance(window, bool) or not isinstance(window, int) or window < 2
+    ):
+        raise ValueError("TAIL_RISK_WINDOW must be an integer of at least 2.")
+    ordered = sorted(exposure_history, key=lambda item: item.as_of_date)
+    if len({snap.as_of_date for snap in ordered}) != len(ordered):
+        raise PortfolioReturnAlignmentError(
+            "The exposure history has duplicate as_of_date snapshots."
+        )
+    for snapshot in ordered:
+        if snapshot.portfolio_id != portfolio_id:
+            raise PortfolioIdentifierError(
+                f"Exposure-history snapshot {snapshot.portfolio_snapshot_id!r} "
+                f"belongs to portfolio_id {snapshot.portfolio_id!r}, "
+                f"expected primary portfolio_id {portfolio_id!r}."
+            )
+        if snapshot.market_calendar_id != market_calendar_id:
+            raise PortfolioCalendarError(
+                f"Exposure-history snapshot {snapshot.portfolio_snapshot_id!r} "
+                f"uses market_calendar_id {snapshot.market_calendar_id!r}, "
+                f"expected primary market_calendar_id {market_calendar_id!r}."
+            )
     history_ids = sorted(
         {
             instrument_id
-            for snapshot in exposure_history
+            for snapshot in ordered
             for instrument_id in snapshot.currency_exposures
         }
     )
@@ -315,7 +343,12 @@ def _trailing_tail_risk(
     )
     end_dates = pd.DatetimeIndex(aligned.matrix.index)
     rows: list[dict[str, Any]] = []
-    for snapshot in sorted(exposure_history, key=lambda item: item.as_of_date):
+    for snapshot in ordered:
+        for instrument_id, value in snapshot.currency_exposures.items():
+            if isinstance(value, bool) or not math.isfinite(float(value)):
+                raise PortfolioReturnAlignmentError(
+                    f"Currency exposure for {instrument_id!r} is not finite."
+                )
         as_of = pd.Timestamp(snapshot.as_of_date)
         mask = end_dates <= as_of
         sub = aligned.matrix.loc[mask]

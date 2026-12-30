@@ -232,3 +232,108 @@ def test_stress_catalog_rejects_null_and_bool_and_normalizes_int_shocks(
     bool_shock["shocks"] = [{"instrument_id": "US_SPY", "simple_return_shock": True}]
     with pytest.raises(StressScenarioError, match="not a finite number"):
         load_stress_catalog(_catalog(tmp_path, [bool_shock]))
+
+
+def test_direct_stress_scenario_and_apply_stress_enforce_validation() -> None:
+    from historical_asset_risk.contracts import PortfolioCalendarError
+    from historical_asset_risk.market_calendar import resolve_market_calendar
+    from historical_asset_risk.stress import StressScenario
+
+    # Duplicate instrument shocks fail instead of silently overwriting.
+    dup_shocks = (InstrumentShock("US_SPY", -0.5), InstrumentShock("US_SPY", 0.1))
+    dup_payload = canonical_scenario_payload(
+        scenario_id="dup",
+        scenario_version="1",
+        name="dup",
+        kind="hypothetical",
+        description="",
+        shocks=dup_shocks,
+    )
+    with pytest.raises(StressScenarioError, match="more than once"):
+        StressScenario(
+            scenario_id="dup",
+            scenario_version="1",
+            name="dup",
+            kind="hypothetical",
+            description="",
+            shocks=dup_shocks,
+            content_hash=scenario_content_hash(dup_payload),
+        )
+
+    # Shocks below -1, non-finite shocks (even unheld inf), and mismatched hashes fail.
+    valid_shocks = (InstrumentShock("US_SPY", -0.1),)
+    valid_payload = canonical_scenario_payload(
+        scenario_id="ok",
+        scenario_version="1",
+        name="ok",
+        kind="hypothetical",
+        description="",
+        shocks=valid_shocks,
+    )
+    with pytest.raises(StressScenarioError, match="content hash does not match"):
+        StressScenario(
+            scenario_id="ok",
+            scenario_version="1",
+            name="ok",
+            kind="hypothetical",
+            description="",
+            shocks=valid_shocks,
+            content_hash="sha256:bad",
+        )
+    with pytest.raises(StressScenarioError, match="cannot fall below -1"):
+        below_payload = canonical_scenario_payload(
+            scenario_id="bad",
+            scenario_version="1",
+            name="bad",
+            kind="hypothetical",
+            description="",
+            shocks=(InstrumentShock("US_SPY", -1.5),),
+        )
+        StressScenario(
+            scenario_id="bad",
+            scenario_version="1",
+            name="bad",
+            kind="hypothetical",
+            description="",
+            shocks=(InstrumentShock("US_SPY", -1.5),),
+            content_hash=scenario_content_hash(below_payload),
+        )
+    with pytest.raises(StressScenarioError, match="not finite"):
+        StressScenario(
+            scenario_id="inf-unheld",
+            scenario_version="1",
+            name="inf-unheld",
+            kind="hypothetical",
+            description="",
+            shocks=(
+                InstrumentShock("US_SPY", -0.1),
+                InstrumentShock("US_UNHELD", float("inf")),
+            ),
+            content_hash="sha256:ignored",
+        )
+
+    # Boolean currency exposures are rejected by apply_stress.
+    valid = StressScenario(
+        scenario_id="ok",
+        scenario_version="1",
+        name="ok",
+        kind="hypothetical",
+        description="",
+        shocks=valid_shocks,
+        content_hash=scenario_content_hash(valid_payload),
+    )
+    with pytest.raises(StressScenarioError, match="not a finite number"):
+        apply_stress(valid, {"US_SPY": True})  # type: ignore[dict-item]
+
+    # historical_shock_vector checks endpoints and optional calendar continuity.
+    gapped = pd.DataFrame(
+        {"US_SPY": [0.1, -0.1]},
+        index=pd.to_datetime(["2024-01-03", "2024-01-05"]),
+    )
+    with pytest.raises(PortfolioCalendarError, match="skip XNYS session"):
+        historical_shock_vector(
+            gapped,
+            session_start="2024-01-03",
+            session_end="2024-01-05",
+            calendar=resolve_market_calendar("XNYS"),
+        )
