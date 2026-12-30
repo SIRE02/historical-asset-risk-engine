@@ -2,7 +2,7 @@
 
 These operate on the validated adjusted-price matrix and use daily **log**
 returns unless noted. The calculation functions are on the public API; the
-CLI writes their CSV artifacts. Source review: `0.3.0`, 2026-11-29.
+CLI writes their CSV artifacts. Source review: `0.3.1`, 2026-12-31.
 
 ## Price acquisition and cleaning
 

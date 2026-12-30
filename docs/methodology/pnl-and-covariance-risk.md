@@ -3,7 +3,7 @@
 The CLI composes the public pure calculation functions with a validated book
 and the `simple_returns` matrix. Portfolio CSV artifacts are written only when
 a book is present; the descriptive `simple_returns.csv` contract is unchanged.
-Source review: `0.3.0`, 2026-11-29.
+Source review: `0.3.1`, 2026-12-31.
 
 ## Aligned simple returns
 
