@@ -7,7 +7,8 @@ CLI writes their CSV artifacts. Source review: `0.3.0`, 2026-11-29.
 ## Price acquisition and cleaning
 
 The CLI uses Yahoo's `Adj Close` (`auto_adjust=False`, sequential requests)
-or a local long-form CSV with `date`, `ticker`, and `adjusted_close`. It never
+or a local long-form CSV with `date`, `ticker`, and `adjusted_close`
+(duplicate canonical column headers are rejected). It never
 falls back to raw close or another provider. Requested dates satisfy
 `start_date <= date < end_date`; requested tickers are trimmed and uppercased.
 
@@ -94,7 +95,8 @@ partial initial windows. Annualization is an approximation, not a forecast.
 ## Dependence
 
 Pearson correlation and sample covariance (`ddof = 1`) of daily log returns;
-rolling variants use the same trailing window/minimum policy as volatility.
+rolling variants use centered window deviations with the same trailing
+window/minimum policy as volatility.
 Covariance units are daily log return squared; correlation is dimensionless.
 The functions require at least two assets, replace infinities with missing
 values, and use complete-case returns; static estimates require two rows.
@@ -111,11 +113,13 @@ held series explicitly.
 ## Distribution statistics
 
 On daily log returns: arithmetic mean, median, min, max; configurable
-empirical quantiles with an explicit interpolation method; bias-corrected
-sample skewness (>= 3 observations) and excess kurtosis (>= 4 observations);
-downside deviation with an explicit target and `all_non_missing_observations`
-denominator. The combined summary requires at least four non-missing returns
-per instrument, even though skewness alone needs only three.
+empirical quantiles with an explicit interpolation method (labeled with
+round-trip float precision so distinct probabilities never collide);
+scale-invariant bias-corrected sample skewness (>= 3 observations) and excess
+kurtosis (>= 4 observations); downside deviation with an explicit target and
+`all_non_missing_observations` denominator. The combined summary requires at
+least four non-missing returns per instrument, even though skewness alone
+needs only three.
 
 ```
 downside_deviation = sqrt(sum(min(log_return - target, 0)^2) / n)

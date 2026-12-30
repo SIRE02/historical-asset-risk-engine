@@ -4,9 +4,10 @@
 #   historical-asset-risk --config config.example.toml
 #
 # Needs network access. The run also writes acquired_adjusted_prices.csv, so the
-# same window can be replayed offline afterwards with
+# same window can be replayed offline afterwards into a separate output folder:
 #   provider = "csv"
 #   csv_path = "outputs/example/acquired_adjusted_prices.csv"
+#   output_dir = "outputs/example-replay"
 [analysis]
 provider = "yahoo"
 tickers = ["SPY", "QQQ", "TLT", "GLD"]

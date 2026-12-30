@@ -107,9 +107,10 @@ tables separately report return and currency dimensions.
 The underlying estimators calculate small-tail warnings, but the trailing
 CSV does not store them, and the quality-report warning list covers headline
 samples only. `measured` is therefore not evidence of an adequate tail sample.
-History timestamps and currency consistency are not fully enforced as
-described in [the portfolio boundary](portfolio-contract.md#exposure-history-boundary).
-Date filtering alone does not establish intraday information availability.
+Direct `compute_tail_analytics` calls validate `window >= 2` (when provided),
+reject duplicate `as_of_date` snapshots, and require every history snapshot
+to match the primary book's `portfolio_id` and `market_calendar_id`. See
+[the portfolio boundary](portfolio-contract.md#exposure-history-boundary).
 
 - **Artifact:** `trailing_portfolio_tail_risk.csv` (frozen columns).
 
@@ -129,18 +130,19 @@ version discipline is an authoring responsibility.
   scenario does not change when the price file does. A historical scenario
   must record `session_start` and `session_end`; a hypothetical one gives both
   or neither. Both are exact `YYYY-MM-DD` dates with start no later than end.
-  The helper filters available return-end dates inclusively; it does not
-  enforce full requested-range coverage. The catalog loader checks date
-  syntax/order and content integrity, not that stored shocks reproduce the
-  declared historical period. Independently verify historical provenance when
-  authoring a scenario; a valid hash does not establish it.
+  The helper requires both `session_start` and `session_end` to exist in the
+  return index and accepts an optional `calendar` to verify consecutive
+  sessions across the range. The catalog loader checks date syntax/order and
+  content integrity, not that stored shocks reproduce the declared historical
+  period. Independently verify historical provenance when authoring a
+  scenario; a valid hash does not establish it.
 - **Hypothetical** scenarios are explicit `instrument_id` simple-return shocks
   `q[i]`.
-- The catalog loader requires each shock to be finite and at least `-1` and
-  each instrument id to occur once. A direct `StressScenario` construction
-  bypasses this validation. `apply_stress` checks exposure finiteness and held
-  instrument coverage, but does not repeat shock/date/hash validation; pass
-  scenarios obtained from `load_stress_catalog` for that checked path.
+- Both `load_stress_catalog` and direct `StressScenario` construction /
+  `apply_stress` enforce shock non-emptiness, unique non-empty instrument ids,
+  finite non-boolean shocks `>= -1`, valid session ranges, non-boolean finite
+  exposures, held-instrument coverage, and canonical `content_hash`
+  verification.
 
 Applied to the current as-of currency exposures:
 

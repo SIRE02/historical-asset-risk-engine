@@ -432,3 +432,132 @@ def test_history_holding_an_unpriced_instrument_fails_naming_it(
     # run: the history is checked against the priced tickers before any P&L.
     with pytest.raises(ValueError, match="missing from the selected.*TLT"):
         cli.run_analysis(config)
+
+
+def test_direct_compute_tail_analytics_rejects_invalid_window_and_duplicate_dates(
+    tmp_path: Path,
+) -> None:
+    from datetime import date
+
+    from historical_asset_risk.artifacts import (
+        read_cash,
+        read_instrument_registry,
+        read_positions,
+    )
+    from historical_asset_risk.contracts import PortfolioReturnAlignmentError
+    from historical_asset_risk.pnl import ProxyExposureSnapshot
+    from historical_asset_risk.portfolio import (
+        validate_portfolio_snapshot,
+        value_portfolio,
+    )
+    from historical_asset_risk.tail_analytics import compute_tail_analytics
+
+    _config(tmp_path, tmp_path / "out", portfolio=True)
+    snapshot = validate_portfolio_snapshot(
+        read_instrument_registry(tmp_path / "registry.csv"),
+        read_positions(tmp_path / "positions.csv"),
+        read_cash(tmp_path / "cash.csv"),
+        market_data_instruments=("SPY", "QQQ"),
+    )
+    valuation = value_portfolio(snapshot)
+    price_index = pd.to_datetime(
+        ["2024-01-02", "2024-01-03", "2024-01-04", "2024-01-05"]
+    )
+    returns = pd.DataFrame(
+        {"SPY": [0.01, -0.02, 0.03], "QQQ": [0.02, -0.01, 0.01]},
+        index=price_index[1:],
+    )
+    snap_a = ProxyExposureSnapshot(
+        portfolio_snapshot_id="h1",
+        portfolio_id="portfolio-1",
+        exposure_snapshot_id="exp-1",
+        as_of_date=date(2024, 1, 4),
+        market_calendar_id="XNYS",
+        currency_exposures={"US_SPY": 1000.0},
+    )
+    for bad_window in (0, 1, -2, True):
+        with pytest.raises(ValueError, match="TAIL_RISK_WINDOW"):
+            compute_tail_analytics(
+                valuation,
+                returns,
+                price_index,
+                data_snapshot_id="data_test",
+                confidence_level=0.95,
+                window=bad_window,
+                exposure_history=[snap_a],
+            )
+    snap_dup = ProxyExposureSnapshot(
+        portfolio_snapshot_id="h2",
+        portfolio_id="portfolio-1",
+        exposure_snapshot_id="exp-2",
+        as_of_date=date(2024, 1, 4),
+        market_calendar_id="XNYS",
+        currency_exposures={"US_SPY": 2000.0},
+    )
+    with pytest.raises(PortfolioReturnAlignmentError, match="duplicate as_of_date"):
+        compute_tail_analytics(
+            valuation,
+            returns,
+            price_index,
+            data_snapshot_id="data_test",
+            confidence_level=0.95,
+            window=2,
+            exposure_history=[snap_a, snap_dup],
+        )
+
+
+def test_cli_exposure_history_rejects_mismatched_portfolio_id_or_currency(
+    tmp_path: Path,
+) -> None:
+    from historical_asset_risk.contracts import (
+        PortfolioCurrencyError,
+        PortfolioIdentifierError,
+    )
+
+    # Different portfolio_id in exposure history must fail.
+    config = _config(tmp_path, tmp_path / "out_book", portfolio=True, history=True)
+    (tmp_path / "ph.csv").write_text(
+        (tmp_path / "ph.csv").read_text().replace("h2,portfolio-1,", "h2,portfolio-2,"),
+        encoding="utf-8",
+    )
+    (tmp_path / "ch.csv").write_text(
+        (tmp_path / "ch.csv").read_text().replace("h2,portfolio-1,", "h2,portfolio-2,"),
+        encoding="utf-8",
+    )
+    with pytest.raises(PortfolioIdentifierError, match="portfolio_id"):
+        cli.run_analysis(config)
+
+    # Different base_currency (with a EUR instrument in the shared registry) must fail.
+    eur_dir = tmp_path / "eur_case"
+    eur_dir.mkdir()
+    eur_config = _config(eur_dir, eur_dir / "out", portfolio=True, history=True)
+    with (eur_dir / "registry.csv").open("a", encoding="utf-8") as registry:
+        registry.write(
+            "EU_TLT,TLT,XNAS,standard_etf,EUR,XNYS,America/New_York,"
+            "fixture:TLT,total-return adjusted close\n"
+        )
+    # Add TLT to prices and tickers so only the currency mismatch triggers.
+    prices = pd.read_csv(eur_dir / "prices.csv")
+    tlt = prices.loc[prices["ticker"] == "SPY"].copy()
+    tlt["ticker"] = "TLT"
+    pd.concat([prices, tlt], ignore_index=True).to_csv(
+        eur_dir / "prices.csv", index=False
+    )
+    (eur_dir / "ph.csv").write_text(
+        "portfolio_snapshot_id,portfolio_id,as_of_date,instrument_id,"
+        "quantity,valuation_price,valuation_price_timestamp,"
+        "valuation_price_source,source_row_id\n"
+        "h1,portfolio-1,2024-01-05,EU_TLT,10,100,"
+        "2024-01-05T16:00:00-05:00,fixture,hr1\n",
+        encoding="utf-8",
+    )
+    (eur_dir / "ch.csv").write_text(
+        "portfolio_snapshot_id,portfolio_id,as_of_date,as_of_timestamp,"
+        "base_currency,market_calendar_id,market_timezone,cash_amount,cash_source\n"
+        "h1,portfolio-1,2024-01-05,2024-01-05T16:05:00-05:00,"
+        "EUR,XNYS,America/New_York,500,fixture\n",
+        encoding="utf-8",
+    )
+    eur_config = replace(eur_config, tickers=("SPY", "QQQ", "TLT"))
+    with pytest.raises(PortfolioCurrencyError, match="base_currency"):
+        cli.run_analysis(eur_config)

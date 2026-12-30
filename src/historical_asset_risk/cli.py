@@ -21,6 +21,10 @@ from historical_asset_risk.config import AnalysisConfig, load_configuration
 from historical_asset_risk.contracts import (
     Cash,
     Instrument,
+    PortfolioCalendarError,
+    PortfolioCurrencyError,
+    PortfolioIdentifierError,
+    PortfolioTimezoneError,
     PortfolioValuation,
     Position,
 )
@@ -178,11 +182,14 @@ def _load_and_value_portfolio(
 
 
 def _load_exposure_history(
-    config: AnalysisConfig, instruments: tuple[Instrument, ...]
+    config: AnalysisConfig,
+    instruments: tuple[Instrument, ...],
+    primary_portfolio: PortfolioValuation,
 ) -> list[ProxyExposureSnapshot]:
     if config.positions_history_path is None:
         return []
     assert config.cash_history_path is not None
+    primary_cash = primary_portfolio.snapshot.cash
     positions = read_positions(config.positions_history_path)
     cash_records = read_cash(config.cash_history_path)
     cash_by_snapshot: dict[str, list[Cash]] = defaultdict(list)
@@ -206,14 +213,40 @@ def _load_exposure_history(
             (snapshot_cash[0],),
             market_data_instruments=config.tickers,
         )
+        validated_cash = validated.cash
+        if validated_cash.portfolio_id != primary_cash.portfolio_id:
+            raise PortfolioIdentifierError(
+                f"Exposure-history snapshot {validated_cash.portfolio_snapshot_id!r} "
+                f"belongs to portfolio_id {validated_cash.portfolio_id!r}, "
+                f"expected primary portfolio_id {primary_cash.portfolio_id!r}."
+            )
+        if validated_cash.base_currency != primary_cash.base_currency:
+            raise PortfolioCurrencyError(
+                f"Exposure-history snapshot {validated_cash.portfolio_snapshot_id!r} "
+                f"uses base_currency {validated_cash.base_currency!r}, "
+                f"expected primary base_currency {primary_cash.base_currency!r}."
+            )
+        if validated_cash.market_calendar_id != primary_cash.market_calendar_id:
+            raise PortfolioCalendarError(
+                f"Exposure-history snapshot {validated_cash.portfolio_snapshot_id!r} "
+                f"uses market_calendar_id {validated_cash.market_calendar_id!r}, "
+                f"expected primary market_calendar_id "
+                f"{primary_cash.market_calendar_id!r}."
+            )
+        if validated_cash.market_timezone != primary_cash.market_timezone:
+            raise PortfolioTimezoneError(
+                f"Exposure-history snapshot {validated_cash.portfolio_snapshot_id!r} "
+                f"uses market_timezone {validated_cash.market_timezone!r}, "
+                f"expected primary market_timezone {primary_cash.market_timezone!r}."
+            )
         currency = calculate_currency_valuation(validated)
         history.append(
             ProxyExposureSnapshot(
-                portfolio_snapshot_id=snapshot_cash[0].portfolio_snapshot_id,
-                portfolio_id=snapshot_cash[0].portfolio_id,
+                portfolio_snapshot_id=validated_cash.portfolio_snapshot_id,
+                portfolio_id=validated_cash.portfolio_id,
                 exposure_snapshot_id=currency.exposure_snapshot_id,
-                as_of_date=snapshot_cash[0].as_of_date,
-                market_calendar_id=snapshot_cash[0].market_calendar_id,
+                as_of_date=validated_cash.as_of_date,
+                market_calendar_id=validated_cash.market_calendar_id,
                 currency_exposures={
                     item.position.instrument_id: item.position_value
                     for item in currency.positions
@@ -227,6 +260,51 @@ def _load_exposure_history(
         )
     history.sort(key=lambda snapshot: snapshot.as_of_date)
     return history
+
+
+_ENGINE_MANAGED_FILENAMES = frozenset(ARTIFACT_SCHEMAS) | frozenset(
+    {
+        "rolling_volatility.png",
+        "correlation_heatmap.png",
+        "return_kurtosis.png",
+        "return_skewness.png",
+    }
+)
+
+
+def _prevent_input_output_collision(config: AnalysisConfig) -> None:
+    """Fail if any active input file lies inside ``output_dir`` under a managed name.
+
+    Publishing replaces emitted artifacts and deletes stale registered
+    artifacts (such as ``acquired_adjusted_prices.csv`` on a CSV replay), so an
+    active input stored under a managed filename inside ``output_dir`` would be
+    overwritten or deleted by the run reading it.
+    """
+    resolved_output_dir = config.output_dir.resolve()
+    configured_inputs = (
+        ("csv_path", config.csv_path),
+        ("instrument_registry_path", config.instrument_registry_path),
+        ("positions_path", config.positions_path),
+        ("cash_path", config.cash_path),
+        ("positions_history_path", config.positions_history_path),
+        ("cash_history_path", config.cash_history_path),
+        ("stress_catalog_path", config.stress_catalog_path),
+    )
+    for label, input_path in configured_inputs:
+        if input_path is None:
+            continue
+        resolved_input = input_path.resolve()
+        if (
+            resolved_input.parent == resolved_output_dir
+            and resolved_input.name in _ENGINE_MANAGED_FILENAMES
+        ):
+            raise ValueError(
+                f"Refusing to run: {label} ({resolved_input}) sits inside "
+                f"OUTPUT_DIR ({resolved_output_dir}) under engine-managed "
+                f"artifact name {resolved_input.name!r} and would be "
+                "overwritten or deleted during publication; choose a separate "
+                "OUTPUT_DIR."
+            )
 
 
 def _prevent_snapshot_overwrite(
@@ -303,13 +381,14 @@ def run_analysis(
 ) -> None:
     """Run the complete analysis from one validated configuration."""
     config = config or load_configuration()
+    _prevent_input_output_collision(config)
     loaded_portfolio = _load_and_value_portfolio(config)
     portfolio = loaded_portfolio[0] if loaded_portfolio is not None else None
     registry_instruments = loaded_portfolio[1] if loaded_portfolio is not None else ()
     _prevent_snapshot_overwrite(config.output_dir, portfolio)
     exposure_history = (
-        _load_exposure_history(config, registry_instruments)
-        if loaded_portfolio is not None
+        _load_exposure_history(config, registry_instruments, portfolio)
+        if portfolio is not None
         else []
     )
     selected_provider = provider or provider_for(config)

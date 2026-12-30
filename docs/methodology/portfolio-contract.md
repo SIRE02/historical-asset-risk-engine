@@ -27,12 +27,14 @@ from declared registry metadata, not independently verified against a market
 reference database. Cash may be positive, negative, or zero.
 
 The built-in calendar supports only `XNYS`, `America/New_York`, years
-1990-2035, version `xnys-1990-2035.2`. It defines session dates, holidays, and
-special closures, not opening/closing times or early closes. Timestamps must
-be timezone-aware, have the market's UTC offset, fall on the snapshot's local
-session date, and have valuation time no later than `as_of_timestamp`.
-**A timestamp before the session close is currently accepted.** These checks
-do not establish that a same-session adjusted close was known at that time.
+1990-2035, version `xnys-1990-2035.2`. It defines session dates, holidays,
+special closures, regular closes (`16:00 America/New_York`), and scheduled
+early closes (`13:00 America/New_York` on the day after Thanksgiving, July 3
+when open, and Christmas Eve when open). Timestamps must be timezone-aware,
+have the market's UTC offset, fall on the snapshot's local session date,
+occur at or after the session close, and have valuation time no later than
+`as_of_timestamp`. Pre-close snapshots and pre-close valuation prices are
+rejected.
 
 A portfolio run also requires the aligned adjusted-price dates to be
 consecutive sessions on the portfolio calendar. A price on a non-session, or a
@@ -83,12 +85,15 @@ row against the selected market tickers, rejects cash groups without
 positions, and sorts snapshots by `as_of_date`. Proxy P&L then rejects
 duplicate dates.
 
-Each group is internally checked, but the loader does not require every
-history snapshot to share the primary book's `portfolio_id`, base currency,
-or calendar. Later analytics use the primary book's calendar, and the reduced
-history object does not retain base currency or timestamps. Supply one
-consistent portfolio, currency, calendar, and after-close history yourself;
-the current checks do not enforce all of that requirement. See
+Each group is validated individually (including the after-close timestamp
+cutoff) and checked against the primary book's `portfolio_id`,
+`base_currency`, `market_calendar_id`, and `market_timezone`, so unrelated
+books or currencies cannot be commingled under `units="base_currency"`.
+Reduced `ProxyExposureSnapshot` objects defensively freeze their exposure
+mapping, and lower-level P&L / trailing functions still enforce a single
+`portfolio_id` and matching `market_calendar_id`; however, direct callers
+constructing `ProxyExposureSnapshot` outside the CLI omit timestamps and
+base currency and remain responsible for validating those upstream. See
 [P&L](pnl-and-covariance-risk.md) and [trailing risk](tail-risk-and-stress.md).
 
 ## Outputs

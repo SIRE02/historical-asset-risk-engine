@@ -5,6 +5,7 @@ from __future__ import annotations
 import csv
 import json
 import math
+import warnings
 from collections.abc import Mapping, Sequence
 from datetime import date, datetime
 from pathlib import Path
@@ -675,6 +676,79 @@ _BOOK_IDENTITY_COLUMNS = (
     "exposure_snapshot_id",
     "portfolio_id",
 )
+# Text/identifier columns across all registered CSV artifacts. Keeping pandas'
+# default NA parsing and numeric dtype inference off these columns prevents
+# ticker "NA" from becoming NaN, leading-zero IDs ("01" vs "1") from colliding,
+# and all-digit IDs ("12345") from failing manifest string reconciliation.
+_TEXT_ARTIFACT_COLUMNS = frozenset(
+    {
+        "date",
+        "ticker",
+        "instrument_id",
+        "provider_ticker",
+        "listing_venue",
+        "instrument_type",
+        "price_currency",
+        "market_calendar_id",
+        "market_timezone",
+        "adjusted_return_series_id",
+        "return_adjustment_basis",
+        "portfolio_snapshot_id",
+        "portfolio_id",
+        "exposure_snapshot_id",
+        "as_of_date",
+        "as_of_timestamp",
+        "valuation_price_timestamp",
+        "valuation_price_source",
+        "source_row_id",
+        "base_currency",
+        "calendar_source",
+        "calendar_version",
+        "period_start",
+        "period_end",
+        "target_period_start",
+        "target_period_end",
+        "return_type",
+        "data_snapshot_id",
+        "units",
+        "loss_sign",
+        "outcome_status",
+        "missing_instruments",
+        "calculation_version",
+        "annualization_method",
+        "covariance_warning",
+        "dimension",
+        "quantile_method",
+        "tail_sample_warning",
+        "scenario_id",
+        "scenario_version",
+        "name",
+        "kind",
+        "content_hash",
+        "schema_version",
+    }
+)
+_ARTIFACT_NUMERIC_NA_TOKENS = (
+    "",
+    "#N/A",
+    "#N/A N/A",
+    "#NA",
+    "-1.#IND",
+    "-1.#QNAN",
+    "-NaN",
+    "-nan",
+    "1.#IND",
+    "1.#QNAN",
+    "<NA>",
+    "N/A",
+    "NA",
+    "NULL",
+    "NaN",
+    "None",
+    "n/a",
+    "nan",
+    "null",
+)
 
 
 def _every_row_equals(column: pd.Series, expected: object) -> bool:
@@ -747,11 +821,36 @@ def load_artifact(path: Path, manifest_path: Path) -> pd.DataFrame:
         )
     # The default parser can land one ulp off the written value, which would
     # fail the price hash on an untouched file; round-trip parsing is exact.
+    # Explicit text dtypes and column-scoped NA tokens prevent supported text
+    # identifiers ("NA", "007", "12345") from being coerced to NaN or int.
     try:
-        frame = pd.read_csv(artifact_path, float_precision="round_trip")
+        with artifact_path.open("r", encoding="utf-8", newline="") as handle:
+            header = next(csv.reader(handle), None)
+        if not header:
+            raise ArtifactSchemaError(
+                f"Could not load {artifact_path}: CSV file is empty."
+            )
+        dtype_map: dict[str, Any] = {
+            column: str for column in header if column in _TEXT_ARTIFACT_COLUMNS
+        }
+        na_values_map = {
+            column: list(_ARTIFACT_NUMERIC_NA_TOKENS)
+            for column in header
+            if column not in _TEXT_ARTIFACT_COLUMNS
+        }
+        frame = pd.read_csv(
+            artifact_path,
+            float_precision="round_trip",
+            dtype=dtype_map,
+            keep_default_na=False,
+            na_values=na_values_map,
+        )
+    except ArtifactSchemaError:
+        raise
     except (
         OSError,
         UnicodeDecodeError,
+        csv.Error,
         pd.errors.EmptyDataError,
         pd.errors.ParserError,
     ) as exc:
@@ -792,13 +891,37 @@ def load_artifact(path: Path, manifest_path: Path) -> pd.DataFrame:
                 f"{artifact_path.name} instrument identities or ordering do not "
                 "match the manifest."
             )
-        parsed_dates = pd.to_datetime(frame.pop("date"), errors="coerce")
+        raw_dates = frame.pop("date")
+        with warnings.catch_warnings():
+            warnings.filterwarnings(
+                "ignore",
+                message=".*parsing datetimes with mixed time zones",
+                category=FutureWarning,
+            )
+            parsed_dates = pd.to_datetime(raw_dates, format="mixed", errors="coerce")
+        if isinstance(parsed_dates.dtype, pd.DatetimeTZDtype) or (
+            parsed_dates.dtype == object
+            and parsed_dates.map(
+                lambda value: getattr(value, "tzinfo", None) is not None
+            ).any()
+        ):
+            raise ArtifactSchemaError(
+                f"{artifact_path.name} observation dates must be timezone-naive."
+            )
         if parsed_dates.isna().any():
             raise ArtifactSchemaError(
                 f"{artifact_path.name} contains invalid observation dates."
             )
-        frame.index = parsed_dates
-        frame.index.name = "date"
+        if (parsed_dates != parsed_dates.dt.normalize()).any():
+            raise ArtifactSchemaError(
+                f"{artifact_path.name} contains intraday timestamps; expected "
+                "session dates."
+            )
+        date_index = pd.DatetimeIndex(parsed_dates, name="date")
+        if date_index.has_duplicates or not date_index.is_monotonic_increasing:
+            raise ArtifactSchemaError(
+                f"{artifact_path.name} observation dates must be unique and ascending."
+            )
         numeric = frame.apply(pd.to_numeric, errors="coerce")
         if numeric.isna().any(axis=None):
             raise ArtifactSchemaError(
@@ -809,8 +932,7 @@ def load_artifact(path: Path, manifest_path: Path) -> pd.DataFrame:
                 f"{artifact_path.name} contains non-finite values."
             )
         frame = numeric
-        frame.index = parsed_dates
-        frame.index.name = "date"
+        frame.index = date_index
         # ``v0.1.1`` manifests predate the hash, so its absence is not an error.
         expected_hash = manifest.get("data_source", {}).get("price_content_hash")
         if (
@@ -858,6 +980,19 @@ def load_artifact(path: Path, manifest_path: Path) -> pd.DataFrame:
                         f"{artifact_path.name} {column} does not match the "
                         f"manifest's {expected_id!r}."
                     )
+    portfolio_analytics_manifest = manifest.get("portfolio_analytics")
+    if (
+        isinstance(portfolio_analytics_manifest, dict)
+        and "data_snapshot_id" in frame.columns
+    ):
+        expected_data_snapshot_id = portfolio_analytics_manifest.get("data_snapshot_id")
+        if expected_data_snapshot_id is not None and not _every_row_equals(
+            frame["data_snapshot_id"], expected_data_snapshot_id
+        ):
+            raise ArtifactSchemaError(
+                f"{artifact_path.name} data_snapshot_id does not match the "
+                f"manifest's {expected_data_snapshot_id!r}."
+            )
     return frame
 
 

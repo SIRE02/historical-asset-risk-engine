@@ -62,22 +62,28 @@ they do not automatically repeat the CLI's provider and calendar validation.
 [`artifacts.py`](../../src/historical_asset_risk/artifacts.py) owns
 `ARTIFACT_SCHEMAS`, `ARTIFACT_UNITS`, and `load_artifact(path, manifest_path)`.
 The loader accepts registered CSV files only, checks the supplied manifest's
-schema and units, and checks exact columns for tables with strict contracts.
-It verifies the price-content hash for `adjusted_prices.csv` when the manifest
-has one; old manifests without a hash remain accepted. It is not a general
-checksum or semantic validation of every result. Book-identity checks apply
-to designated as-of-book files and identity columns present in those files;
-they do not validate each exposure-history row against the primary book.
-Pandas type inference can also change numeric-looking identifiers on load.
+schema and units, preserves text/identifier columns verbatim (without NA
+coercion or numeric type inference), and checks exact columns for tables with
+strict contracts. On price and return matrices it verifies timezone-naive,
+unique, ascending session dates and verifies `price_content_hash` for
+`adjusted_prices.csv` when the manifest has one (old manifests without a hash
+remain accepted). Book-identity checks apply to designated as-of-book files
+and identity columns present in those files; `data_snapshot_id` is verified
+against `manifest["portfolio_analytics"]["data_snapshot_id"]` on tables that
+carry it. It is not a general checksum or semantic validation of every cell.
 
 [`cli.py`](../../src/historical_asset_risk/cli.py) writes a flat output folder
 through a temporary staging directory. Files are published after calculation
 and staging succeed, with the manifest last. Publishing is a sequence of file
 moves, not an atomic directory swap: a failed publish can leave partial files
-without a manifest. A rerun removes stale registered artifacts and refuses to
+without a manifest. A rerun removes stale registered artifacts, refuses to
 replace a different exposure snapshot when an existing portfolio manifest
-identifies it. Keep separate output folders for different books.
+identifies it, and refuses to run when any configured input path sits inside
+`output_dir` under an engine-managed filename (preventing CSV replay from
+deleting or overwriting its own source file). Keep separate output folders
+for different books and replays.
 
 The remaining per-page limitations document actual validation boundaries,
-including timestamps, history consistency, and stress authoring. A passing
-test suite does not establish that these gaps have been resolved.
+including trailing small-tail warnings, stress historical provenance, and
+CSV-provider float parsing. A passing test suite does not establish that
+documented limits have been removed.

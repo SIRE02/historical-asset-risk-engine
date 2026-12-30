@@ -384,19 +384,24 @@ Unknown columns are rejected. Additional rules:
 - Held instruments share the portfolio base currency, calendar, and timezone,
   and have a supported type. Registry rows a snapshot does not hold are checked
   only for unique identifiers, so one registry can serve several books.
-- The built-in `XNYS` calendar covers 1990–2035 and requires
-  `America/New_York`.
-- Snapshot and price timestamps include a UTC offset consistent with that timezone
-  and belong to the session date.
+- The built-in `XNYS` calendar covers 1990–2035, requires `America/New_York`,
+  and defines regular (`16:00`) and scheduled early (`13:00`) session closes.
+- Snapshot and price timestamps include a UTC offset consistent with that
+  timezone, belong to the session date, and occur at or after the session
+  close.
 - A price timestamp cannot be later than the snapshot timestamp.
+- Exposure-history snapshots must share the primary book's `portfolio_id`,
+  `base_currency`, `market_calendar_id`, and `market_timezone`.
 - Outputs preserve source lineage and include a deterministic
   `exposure_snapshot_id`.
 - Reordering registry or position rows does not change this ID; changing normalized
   material content does.
 - A run refuses to overwrite a different exposure snapshot in the same output
-  directory, including with a run that has no portfolio. A rerun removes
-  engine-owned artifacts it no longer writes (for example stress files when
-  the catalog is dropped); other files in the directory are left alone.
+  directory, including with a run that has no portfolio, and refuses to run
+  when an active input file sits inside `output_dir` under an engine-managed
+  filename. A rerun removes engine-owned artifacts it no longer writes (for
+  example stress files when the catalog is dropped); other files in the
+  directory are left alone.
 - A run calculates and stages every file before publishing. A failure before
   publication leaves the previous run intact. Publishing removes the old
   manifest, moves files one at a time, and writes the new manifest last; a
@@ -470,15 +475,17 @@ simple_returns = load_artifact(
 ```
 
 For every supported CSV, `load_artifact` requires a recognized filename and a
-matching manifest declaration for schema identity, version, and units. Price and
-return matrices also validate dates, numeric values, and instrument ordering.
-Exact columns are enforced for tables with strict column contracts. Designated
-as-of-book tables also check identity columns present in the file against the
-manifest's book; exposure-history rows are not checked against that primary
-book. `adjusted_prices.csv` is checked against the manifest's price-content hash
+matching manifest declaration for schema identity, version, and units. Text
+and identifier columns are preserved verbatim without NA coercion or numeric
+type inference. Price and return matrices validate timezone-naive unique
+ascending session dates, numeric values, and instrument ordering. Exact
+columns are enforced for tables with strict column contracts. Designated
+as-of-book tables check book identity columns against the manifest, and
+tables carrying `data_snapshot_id` verify it against the manifest.
+`adjusted_prices.csv` is checked against the manifest's price-content hash
 when one is present. Summary and dependence tables are not exhaustively
-validated cell by cell, and numeric-looking identifiers may be changed by pandas
-type inference. See the [artifact validation boundary](docs/methodology/README.md#api-and-artifact-boundaries).
+validated cell by cell. See the
+[artifact validation boundary](docs/methodology/README.md#api-and-artifact-boundaries).
 
 Artifact schemas are experimental. Consumers should explicitly support the
 versions and table shapes they accept.
@@ -560,18 +567,11 @@ reports describe the data actually analyzed, not only what was requested.
   permitted use under the [yfinance notice](https://pypi.org/project/yfinance/)
   and [Yahoo API terms](https://legal.yahoo.com/us/en/yahoo/terms/product-atos/apiforydn/index.html).
 - Software and market data have separate licensing considerations.
-- Session-date and timezone checks do not enforce an after-close cutoff.
-  Exposure histories are validated snapshot by snapshot, without enforcing a
-  common portfolio, currency, and calendar against the primary book. Callers
-  must ensure consistent histories and information availability; see
-  [portfolio validation limits](docs/methodology/portfolio-contract.md#exposure-history-boundary).
 - Trailing VaR/ES can use fewer observations than the configured window and
   omit the headline estimators' small-tail warnings. `measured` does not mean
   the tail sample is adequate; see [trailing risk](docs/methodology/tail-risk-and-stress.md#trailing-book-var-and-es).
-- A stress-catalog hash verifies content integrity, not historical provenance.
-  Historical shock helpers do not enforce full requested-range coverage, and
-  direct scenario construction bypasses catalog validation. See
-  [stress authoring limits](docs/methodology/tail-risk-and-stress.md#named-historical-and-hypothetical-stress).
+- A stress-catalog hash verifies content integrity, not historical provenance;
+  see [stress authoring limits](docs/methodology/tail-risk-and-stress.md#named-historical-and-hypothetical-stress).
 - CSV-provider re-ingestion uses a different float parser from the artifact
   loader, so replay can change last-bit prices and hashes. Retain original
   artifacts and provenance; see [price acquisition and cleaning](docs/methodology/descriptive-statistics.md#price-acquisition-and-cleaning).

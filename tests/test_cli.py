@@ -445,3 +445,60 @@ def test_cli_rejects_empty_output_dir_and_malformed_existing_manifest(
     (bad_dir / "run_manifest.json").write_text('{"portfolio": []}', encoding="utf-8")
     with pytest.raises(ValueError, match="expected 'portfolio' to be a JSON object"):
         cli._prevent_snapshot_overwrite(bad_dir, None)
+
+
+def test_cli_refuses_csv_replay_into_same_output_dir_preserving_source(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, prices: pd.DataFrame
+) -> None:
+    monkeypatch.setattr(
+        cli, "plot_rolling_volatility", lambda _d, p, _w: p.write_bytes(b"c")
+    )
+    monkeypatch.setattr(
+        cli, "plot_correlation_heatmap", lambda _d, p: p.write_bytes(b"c")
+    )
+    monkeypatch.setattr(
+        cli, "plot_return_kurtosis", lambda _r, _s, p: p.write_bytes(b"c")
+    )
+    monkeypatch.setattr(
+        cli, "plot_return_skewness", lambda _r, _s, p: p.write_bytes(b"c")
+    )
+    output_dir = tmp_path / "run"
+    yahoo_cfg = AnalysisConfig(
+        provider="yahoo",
+        output_dir=output_dir,
+        tickers=tuple(prices.columns),
+        start_date="2024-01-01",
+        end_date="2024-02-01",
+        rolling_window=3,
+    )
+    cli.run_analysis(yahoo_cfg, _InMemoryYahooProvider(prices))
+    acquired_csv = output_dir / "acquired_adjusted_prices.csv"
+    assert acquired_csv.is_file()
+    original_bytes = acquired_csv.read_bytes()
+
+    replay_same_dir = AnalysisConfig(
+        provider="csv",
+        csv_path=acquired_csv,
+        output_dir=output_dir,
+        tickers=tuple(prices.columns),
+        start_date="2024-01-01",
+        end_date="2024-02-01",
+        rolling_window=3,
+    )
+    with pytest.raises(ValueError, match="choose a separate OUTPUT_DIR"):
+        cli.run_analysis(replay_same_dir)
+    # The active source file must remain completely untouched.
+    assert acquired_csv.read_bytes() == original_bytes
+
+    # Replaying into a separate output directory succeeds cleanly.
+    replay_other_dir = AnalysisConfig(
+        provider="csv",
+        csv_path=acquired_csv,
+        output_dir=tmp_path / "replay",
+        tickers=tuple(prices.columns),
+        start_date="2024-01-01",
+        end_date="2024-02-01",
+        rolling_window=3,
+    )
+    cli.run_analysis(replay_other_dir)
+    assert (tmp_path / "replay" / "run_manifest.json").is_file()
