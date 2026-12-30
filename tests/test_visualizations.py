@@ -129,6 +129,7 @@ def test_visualizations_guard_empty_inputs_non_finite_and_zero_iqr(
         )
 
     assert visualizations._standardized(pd.Series([1.0, float("inf"), 1.0])) is None
+    assert visualizations._standardized(pd.Series([0.1, 0.1, 0.1])) is None
 
     # Zero-IQR non-constant series falls back to unit std scale in Silverman's rule.
     zero_iqr = np.array([0.0] * 80 + [-5.0, 5.0])
