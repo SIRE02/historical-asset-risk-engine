@@ -3,7 +3,7 @@
 The CLI composes the public pure calculation functions with a validated book
 and the `simple_returns` matrix. Portfolio CSV artifacts are written only when
 a book is present; the descriptive `simple_returns.csv` contract is unchanged.
-Source review: `0.3.0`, 2026-11-29.
+Source review: `0.3.1`, 2026-12-31.
 
 ## Aligned simple returns
 
@@ -65,13 +65,14 @@ validates every history snapshot against the selected tickers, so an
 instrument the history holds but the run does not price fails the run with the
 instrument named.
 
-The direct function sorts history by date, rejects duplicate dates, and uses
-the supplied `next_session` callback. Its reduced exposure snapshots do not
-contain timestamps or base currency; callers must establish after-close
-availability and consistent book/currency/calendar before reducing them.
-The CLI validates snapshots individually but does not enforce all cross-book
-history consistency rules. Consequently a trailing/proxy series is not proof
-that every input exposure was known after close in a single currency; see
+The direct function sorts history by date, rejects duplicate dates, requires
+a single `portfolio_id` and matching `market_calendar_id`, and uses the
+supplied `next_session` callback. `ProxyExposureSnapshot` defensively freezes
+its exposure mapping on construction. Its reduced snapshots do not carry
+timestamps or base currency; direct callers outside the CLI must validate
+those upstream, whereas the CLI checks every history snapshot's after-close
+timestamps, `portfolio_id`, `base_currency`, `market_calendar_id`, and
+`market_timezone` against the primary book. See
 [the portfolio boundary](portfolio-contract.md#exposure-history-boundary).
 
 - Adjusted total returns omit intraday position changes, fees, taxes,
@@ -107,10 +108,9 @@ finite values with unique instrument columns.
 - `simple_return_summary`: count, mean, std, min, max per instrument.
 - `compound_simple_returns`: `product(1 + r) - 1` over an explicit session
   range, inclusive of both endpoints - the multi-session shock helper the
-  stress layer uses. It filters available return-end dates, rejects an empty
-  or non-finite selected sample, but does not require both requested endpoints
-  or every intervening session to exist. Callers must check range coverage;
-  a partially covered request currently compounds only the available rows.
+  stress layer uses. When `start` or `end` is supplied, that exact endpoint
+  must exist in the return index (and `start <= end`), and an optional
+  `calendar` verifies that every intervening session is present without gaps.
 - No shrinkage, EWMA, GARCH, or DCC. Sigma is never annualized or projected
   silently. A singular / ill-conditioned matrix is flagged, not repaired.
 - **Artifacts:** `portfolio_simple_return_covariance.csv`,
@@ -146,15 +146,17 @@ percentage_component[i]     = component_volatility[i] / portfolio_volatility
   clipped.**
 - A zero-volatility portfolio uses an explicit policy: marginal, component,
   and percentage contributions are set to zero and never divide. Variance
-  within `1e-12 * |w|' |Sigma| |w|` of zero (floor `1e-18`) counts as zero:
-  rounding leaves a perfect hedge on a singular Sigma a few ulps either side
-  of zero, not exactly there. Only variance more negative than that tolerance
-  is rejected as not positive semidefinite.
+  within `1e-12 * |v|' |Sigma| |v|` of zero (or `0` when that scale is zero)
+  counts as zero: rounding leaves a perfect hedge on a singular Sigma a few
+  ulps either side of zero, while exact non-zero variance at small NAV or
+  weight scale is preserved rather than clamped by an unscaled floor. Only
+  variance more negative than that tolerance is rejected as not positive
+  semidefinite.
 - Sigma must be symmetric and positive semidefinite as a matrix, not only in
   the book's direction: `Sigma * w` is the volatility gradient only for a
-  symmetric Sigma. Asymmetry beyond `1e-12 * max|Sigma|` (floor `1e-18`), or a
-  smallest eigenvalue below minus that tolerance times the dimension, is
-  rejected. A singular sample covariance stays within it.
+  symmetric Sigma. Asymmetry beyond `1e-12 * max|Sigma|`, or a smallest
+  eigenvalue below minus that tolerance times the dimension, is rejected. A
+  singular sample covariance stays within it.
 - `observations_per_year` must be a positive integer, as for the descriptive
   volatility estimators.
 - Annualized volatility is a labeled square-root-of-time approximation.

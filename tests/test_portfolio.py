@@ -462,3 +462,70 @@ def test_empty_market_universe_bool_and_int_float_snapshot_id_consistency(
         instruments, int_positions, (int_cash,), ("SPY", "QQQ")
     )
     assert exposure_snapshot_id(int_snap) == exposure_snapshot_id(float_snap)
+
+
+def test_session_close_cutoff_rejects_pre_close_and_supports_early_close(
+    instruments: tuple[Instrument, ...],
+    positions: tuple[Position, ...],
+    cash: Cash,
+) -> None:
+    calendar = resolve_market_calendar("XNYS")
+    assert calendar.session_close_time(date(2024, 1, 2)) == datetime.fromisoformat(
+        "2024-01-02T16:00:00-05:00"
+    )
+    # Scheduled early close: day after Thanksgiving and Christmas Eve close at 13:00 ET.
+    assert calendar.session_close_time(date(2024, 11, 29)) == datetime.fromisoformat(
+        "2024-11-29T13:00:00-05:00"
+    )
+    assert calendar.session_close_time(date(2024, 12, 24)) == datetime.fromisoformat(
+        "2024-12-24T13:00:00-05:00"
+    )
+
+    # Pre-close as_of_timestamp (e.g. 09:35 ET on a regular 16:00 session) must fail.
+    pre_close_cash = replace(
+        cash, as_of_timestamp=datetime.fromisoformat("2024-01-02T09:35:00-05:00")
+    )
+    pre_close_positions = tuple(
+        replace(
+            p,
+            valuation_price_timestamp=datetime.fromisoformat(
+                "2024-01-02T09:30:00-05:00"
+            ),
+        )
+        for p in positions
+    )
+    with pytest.raises(PortfolioTimestampError, match="at or after.*session close"):
+        validate_portfolio_snapshot(
+            instruments, pre_close_positions, (pre_close_cash,), ("SPY", "QQQ")
+        )
+
+    # Pre-close valuation_price_timestamp even with post-close as_of_timestamp fails.
+    stale_price = replace(
+        positions[0],
+        valuation_price_timestamp=datetime.fromisoformat("2024-01-02T15:59:59-05:00"),
+    )
+    with pytest.raises(PortfolioTimestampError, match="at or after.*session close"):
+        validate_portfolio_snapshot(
+            instruments, (stale_price, positions[1]), (cash,), ("SPY", "QQQ")
+        )
+
+    # Early-close 13:00 ET official close on Black Friday succeeds.
+    early_cash = replace(
+        cash,
+        as_of_date=date(2024, 11, 29),
+        as_of_timestamp=datetime.fromisoformat("2024-11-29T13:05:00-05:00"),
+    )
+    early_positions = tuple(
+        replace(
+            p,
+            as_of_date=date(2024, 11, 29),
+            valuation_price_timestamp=datetime.fromisoformat(
+                "2024-11-29T13:00:00-05:00"
+            ),
+        )
+        for p in positions
+    )
+    validated = validate_portfolio_snapshot(
+        instruments, early_positions, (early_cash,), ("SPY", "QQQ")
+    )
+    assert validated.cash.as_of_date == date(2024, 11, 29)

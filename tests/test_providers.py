@@ -442,3 +442,25 @@ def test_timezone_aware_and_boolean_price_inputs_are_rejected(tmp_path: Path) ->
     loaded = load_market_data(na_cfg, CSVProvider()).prices
     assert list(loaded.columns) == ["NA", "BBB"]
     assert len(loaded) == 5
+
+
+def test_csv_provider_rejects_duplicate_canonical_headers(tmp_path: Path) -> None:
+    dup_csv = tmp_path / "dup_headers.csv"
+    dup_csv.write_text(
+        "date,ticker,adjusted_close,adjusted_close\n"
+        "2024-01-02,AAA,100.0,100.0\n"
+        "2024-01-03,AAA,50.0,100.0\n"
+        "2024-01-02,BBB,50.0,50.0\n"
+        "2024-01-03,BBB,51.0,51.0\n",
+        encoding="utf-8",
+    )
+    config = AnalysisConfig(
+        provider="csv",
+        csv_path=dup_csv,
+        tickers=("AAA", "BBB"),
+        start_date="2024-01-01",
+        end_date="2024-02-01",
+        rolling_window=2,
+    )
+    with pytest.raises(MarketDataError, match="duplicate canonical column"):
+        load_market_data(config, CSVProvider())

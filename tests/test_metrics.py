@@ -93,6 +93,23 @@ def test_return_distribution_statistics_match_hand_calculated_fixture() -> None:
     assert asymmetric["sample_skewness"] == pytest.approx(2.0)
     assert asymmetric["sample_excess_kurtosis"] == pytest.approx(4.0)
 
+    # Skewness and excess kurtosis stay scale-invariant at small decimal scale.
+    small_scale = summarize_returns(
+        pd.DataFrame({"AAA": [0.0, 0.0, 0.0, 1e-5]}), quantiles=(0.5,)
+    ).loc["AAA"]
+    assert small_scale["sample_skewness"] == pytest.approx(2.0)
+    assert small_scale["sample_excess_kurtosis"] == pytest.approx(4.0)
+
+    # Distinct float64 probabilities that share a 15-digit prefix keep distinct columns.
+    near_median = 0.5000000000000001
+    distinct = summarize_returns(
+        pd.DataFrame({"AAA": [0.0, 0.01, 0.02, 0.10, 0.20]}),
+        quantiles=(0.5, near_median),
+        quantile_method="higher",
+    ).loc["AAA"]
+    assert distinct["quantile_0.5"] == pytest.approx(0.02)
+    assert distinct[f"quantile_{near_median!r}"] == pytest.approx(0.10)
+
 
 def test_quantile_interpolation_method_is_applied_and_validated() -> None:
     returns = pd.DataFrame({"AAA": [0.0, 1.0, 2.0, 3.0]})

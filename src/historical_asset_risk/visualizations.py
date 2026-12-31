@@ -93,7 +93,9 @@ def _standardized(returns: pd.Series) -> np.ndarray | None:
     """Return values as standard deviations from the mean, or None if constant."""
     raw = returns.dropna().to_numpy(dtype=float)
     values = raw[np.isfinite(raw)]
-    spread = float(values.std(ddof=1)) if len(values) > 1 else 0.0
+    if len(values) <= 1 or float(np.ptp(values)) == 0.0:
+        return None
+    spread = float(values.std(ddof=1))
     if not np.isfinite(spread) or spread <= 0:
         return None
     return (values - values.mean()) / spread

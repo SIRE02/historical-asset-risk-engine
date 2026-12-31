@@ -277,3 +277,67 @@ def test_covariance_ddof_summary_min_rows_and_compound_guards() -> None:
     )
     with pytest.raises(PortfolioReturnAlignmentError, match="duplicate instrument"):
         compound_simple_returns(dup_cols)
+
+
+def test_simple_return_correlation_rejects_nonzero_decimal_constant_series() -> None:
+    constant_nonzero = pd.DataFrame(
+        {"US_A": [0.1, 0.1, 0.1], "US_B": [-0.05, -0.05, -0.05]},
+        index=pd.date_range("2024-01-02", periods=3, freq="B"),
+    )
+    with pytest.raises(PortfolioCovarianceError, match="constant simple-return"):
+        simple_return_correlation(constant_nonzero)
+
+
+def test_portfolio_risk_scales_consistently_at_small_variance() -> None:
+    # Cash-heavy book: w' Sigma w = 1e-18 (exact, zero cancellation) while x = 1000.
+    cov = pd.DataFrame([[1e-4]], index=["US_A"], columns=["US_A"])
+    nav = 1e10
+    result = portfolio_risk_from_covariance(
+        {"US_A": 1000.0 / nav},
+        {"US_A": 1000.0},
+        cov,
+        observations_per_year=252,
+    )
+    assert result.zero_volatility is False
+    assert result.return_volatility == pytest.approx(1e-9, rel=1e-12)
+    assert result.currency_volatility == pytest.approx(10.0, rel=1e-12)
+    assert result.currency_volatility == pytest.approx(
+        nav * result.return_volatility, rel=1e-12
+    )
+    row = result.contributions.iloc[0]
+    assert row["marginal_volatility"] == pytest.approx(0.01, rel=1e-12)
+    assert row["percentage_component"] == pytest.approx(1.0, rel=1e-12)
+
+    # Tiny NAV with unit weight also keeps currency_volatility == NAV * return_vol.
+    tiny_nav = 1e-6
+    tiny_cov = pd.DataFrame([[1e-6]], index=["US_A"], columns=["US_A"])
+    tiny = portfolio_risk_from_covariance(
+        {"US_A": 1.0},
+        {"US_A": tiny_nav},
+        tiny_cov,
+        observations_per_year=252,
+    )
+    assert tiny.zero_volatility is False
+    assert tiny.currency_volatility == pytest.approx(
+        tiny_nav * tiny.return_volatility, rel=1e-12
+    )
+
+
+def test_compound_simple_returns_rejects_missing_endpoints_and_calendar_gaps() -> None:
+    from historical_asset_risk.contracts import PortfolioCalendarError
+    from historical_asset_risk.market_calendar import resolve_market_calendar
+
+    with pytest.raises(PortfolioCovarianceError, match="Requested start session"):
+        compound_simple_returns(RETURNS, start="2024-01-02", end="2024-01-05")
+    with pytest.raises(PortfolioCovarianceError, match="Requested end session"):
+        compound_simple_returns(RETURNS, start="2024-01-03", end="2024-01-08")
+
+    gapped = pd.DataFrame(
+        {"US_A": [0.1, -0.1]},
+        index=pd.to_datetime(["2024-01-03", "2024-01-05"]),
+    )
+    calendar = resolve_market_calendar("XNYS")
+    with pytest.raises(PortfolioCalendarError, match="skip XNYS session"):
+        compound_simple_returns(
+            gapped, start="2024-01-03", end="2024-01-05", calendar=calendar
+        )

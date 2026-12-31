@@ -298,6 +298,14 @@ def validate_portfolio_snapshot(
         raise PortfolioTimestampError(
             "as_of_timestamp must belong to the declared as_of_date in market_timezone."
         )
+    session_close = calendar.session_close_time(cash.as_of_date)
+    if cash.as_of_timestamp < session_close:
+        raise PortfolioTimestampError(
+            "as_of_timestamp must occur at or after the "
+            f"{calendar.calendar_id} session close "
+            f"({session_close.isoformat()}); received "
+            f"{cash.as_of_timestamp.isoformat()}."
+        )
     if isinstance(cash.cash_amount, bool) or not math.isfinite(cash.cash_amount):
         raise PortfolioCashError("cash_amount must be finite.")
 
@@ -349,6 +357,13 @@ def validate_portfolio_snapshot(
             raise PortfolioTimestampError(
                 f"valuation_price_timestamp for {position.instrument_id!r} must "
                 "belong to the snapshot session."
+            )
+        if position.valuation_price_timestamp < session_close:
+            raise PortfolioTimestampError(
+                f"valuation_price_timestamp for {position.instrument_id!r} must "
+                f"occur at or after the {calendar.calendar_id} session close "
+                f"({session_close.isoformat()}); received "
+                f"{position.valuation_price_timestamp.isoformat()}."
             )
         if position.valuation_price_timestamp > cash.as_of_timestamp:
             raise PortfolioTimestampError(

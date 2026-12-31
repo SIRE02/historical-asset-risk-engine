@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import math
 from typing import cast
 
 import numpy as np
@@ -52,7 +53,33 @@ def calculate_log_returns(prices: pd.DataFrame) -> pd.DataFrame:
 
 
 def _quantile_column(probability: float) -> str:
-    return f"quantile_{format(probability, '.15g')}"
+    return f"quantile_{probability!r}"
+
+
+def _sample_skewness_and_kurtosis(series: pd.Series) -> tuple[float, float]:
+    """Compute scale-invariant bias-corrected Fisher skewness and excess kurtosis."""
+    values = series.dropna().to_numpy(dtype=float)
+    count = len(values)
+    if count < MINIMUM_RETURN_SUMMARY_OBSERVATIONS:
+        return float("nan"), float("nan")
+    if float(np.ptp(values)) == 0.0:
+        return 0.0, 0.0
+    centered = values - float(values.mean())
+    scale = float(np.max(np.abs(centered)))
+    if not np.isfinite(scale) or scale <= 0.0:
+        return 0.0, 0.0
+    normalized = centered / scale
+    normalized = normalized - float(normalized.mean())
+    m2 = float(np.mean(normalized**2))
+    if m2 <= 0.0:
+        return 0.0, 0.0
+    m3 = float(np.mean(normalized**3))
+    m4 = float(np.mean(normalized**4))
+    skewness = (math.sqrt(count * (count - 1)) / (count - 2)) * (m3 / (m2**1.5))
+    excess_kurtosis = ((count - 1) / ((count - 2) * (count - 3))) * (
+        (count + 1) * (m4 / (m2**2)) - 3.0 * (count - 1)
+    )
+    return float(skewness), float(excess_kurtosis)
 
 
 def summarize_returns(
@@ -104,8 +131,18 @@ def summarize_returns(
     non_missing_count = log_returns.count()
     summary["median_return"] = log_returns.median()
     summary["maximum_return"] = log_returns.max()
-    summary["sample_skewness"] = log_returns.skew()
-    summary["sample_excess_kurtosis"] = log_returns.kurt()
+    skewness_values: list[float] = []
+    kurtosis_values: list[float] = []
+    for column in log_returns.columns:
+        skew_val, kurt_val = _sample_skewness_and_kurtosis(log_returns[column])
+        skewness_values.append(skew_val)
+        kurtosis_values.append(kurt_val)
+    summary["sample_skewness"] = pd.Series(
+        skewness_values, index=log_returns.columns, dtype=float
+    )
+    summary["sample_excess_kurtosis"] = pd.Series(
+        kurtosis_values, index=log_returns.columns, dtype=float
+    )
     summary["downside_deviation"] = np.sqrt(shortfalls.pow(2).sum() / non_missing_count)
     return summary
 

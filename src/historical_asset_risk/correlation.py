@@ -25,16 +25,51 @@ def align_returns(log_returns: pd.DataFrame) -> pd.DataFrame:
     return aligned
 
 
+def _window_sample_covariance(
+    window_values: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Compute centered sample covariance (ddof=1) without mean-square cancellation."""
+    is_constant = np.ptp(window_values, axis=0) == 0.0
+    centered = window_values - window_values.mean(axis=0, keepdims=True)
+    if np.any(is_constant):
+        centered[:, is_constant] = 0.0
+    covariance = (centered.T @ centered) / (len(window_values) - SAMPLE_DDOF)
+    covariance = 0.5 * (covariance + covariance.T)
+    if np.any(is_constant):
+        covariance[is_constant, :] = 0.0
+        covariance[:, is_constant] = 0.0
+    return covariance, is_constant
+
+
+def _window_pearson_correlation(window_values: np.ndarray) -> np.ndarray:
+    """Compute centered Pearson correlation with NaN for constant series."""
+    covariance, is_constant = _window_sample_covariance(window_values)
+    standard_deviation = np.sqrt(np.maximum(np.diag(covariance), 0.0))
+    invalid = is_constant | (standard_deviation <= 0.0)
+    correlation = np.full_like(covariance, np.nan, dtype=float)
+    valid_pairs = np.outer(~invalid, ~invalid)
+    if np.any(valid_pairs):
+        denominator = np.outer(standard_deviation, standard_deviation)
+        correlation[valid_pairs] = np.clip(
+            covariance[valid_pairs] / denominator[valid_pairs], -1.0, 1.0
+        )
+        valid_diag = np.flatnonzero(~invalid)
+        correlation[valid_diag, valid_diag] = 1.0
+    return correlation
+
+
 def correlation_matrix(log_returns: pd.DataFrame) -> pd.DataFrame:
     """Calculate Pearson correlation from complete-case daily log returns."""
     aligned = _dependence_sample(log_returns)
-    return aligned.corr(method="pearson")
+    matrix = _window_pearson_correlation(aligned.to_numpy(dtype=float))
+    return pd.DataFrame(matrix, index=aligned.columns, columns=aligned.columns)
 
 
 def covariance_matrix(log_returns: pd.DataFrame) -> pd.DataFrame:
     """Calculate the sample covariance matrix (ddof=1) of daily log returns."""
     aligned = _dependence_sample(log_returns)
-    return aligned.cov(ddof=SAMPLE_DDOF)
+    matrix, _ = _window_sample_covariance(aligned.to_numpy(dtype=float))
+    return pd.DataFrame(matrix, index=aligned.columns, columns=aligned.columns)
 
 
 def _dependence_sample(log_returns: pd.DataFrame) -> pd.DataFrame:
@@ -66,11 +101,18 @@ def rolling_covariance(
     minimum = validate_rolling_sample(
         len(aligned), rolling_window, rolling_min_observations
     )
-    result = aligned.rolling(window=rolling_window, min_periods=minimum).cov(
-        pairwise=True, ddof=SAMPLE_DDOF
+    values = aligned.to_numpy(dtype=float)
+    row_count, asset_count = values.shape
+    output = np.full((row_count * asset_count, asset_count), np.nan, dtype=float)
+    for row in range(minimum - 1, row_count):
+        start = max(0, row - rolling_window + 1)
+        window_cov, _ = _window_sample_covariance(values[start : row + 1])
+        output[row * asset_count : (row + 1) * asset_count, :] = window_cov
+    index = pd.MultiIndex.from_product(
+        [aligned.index, aligned.columns],
+        names=[aligned.index.name or "date", "ticker"],
     )
-    result.index.names = [aligned.index.name or "date", "ticker"]
-    return result
+    return pd.DataFrame(output, index=index, columns=aligned.columns)
 
 
 def rolling_correlation(
@@ -84,11 +126,18 @@ def rolling_correlation(
     minimum = validate_rolling_sample(
         len(aligned), rolling_window, rolling_min_observations
     )
-    result = aligned.rolling(window=rolling_window, min_periods=minimum).corr(
-        pairwise=True
+    values = aligned.to_numpy(dtype=float)
+    row_count, asset_count = values.shape
+    output = np.full((row_count * asset_count, asset_count), np.nan, dtype=float)
+    for row in range(minimum - 1, row_count):
+        start = max(0, row - rolling_window + 1)
+        window_corr = _window_pearson_correlation(values[start : row + 1])
+        output[row * asset_count : (row + 1) * asset_count, :] = window_corr
+    index = pd.MultiIndex.from_product(
+        [aligned.index, aligned.columns],
+        names=[aligned.index.name or "date", "ticker"],
     )
-    result.index.names = [aligned.index.name or "date", "ticker"]
-    return result
+    return pd.DataFrame(output, index=index, columns=aligned.columns)
 
 
 def extreme_correlation_pairs(

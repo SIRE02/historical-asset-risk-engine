@@ -152,3 +152,42 @@ def test_rolling_dependence_rejects_descending_and_extreme_pairs_checks_labels()
     )
     with pytest.raises(ValueError, match="identically ordered"):
         extreme_correlation_pairs(misaligned)
+
+
+def test_rolling_dependence_avoids_cancellation_on_nearly_constant_series() -> None:
+    from historical_asset_risk.risk_metrics import rolling_volatility
+
+    mean_level = 2.0**-7
+    step = 2.0**-36
+    dates = pd.date_range("2024-01-01", periods=4, freq="D")
+    series = [
+        mean_level - step,
+        mean_level + step,
+        mean_level - step,
+        mean_level + step,
+    ]
+    returns = pd.DataFrame({"AAA": series, "BBB": series}, index=dates)
+
+    cov = rolling_covariance(returns, rolling_window=2)
+    corr = rolling_correlation(returns, rolling_window=2)
+    vol = rolling_volatility(returns, rolling_window=2, observations_per_year=1)
+
+    last_cov = cov.loc[dates[-1]]
+    last_corr = corr.loc[dates[-1]]
+    expected_var = float(vol.loc[dates[-1], "AAA"] ** 2)
+    assert expected_var > 0.0
+    assert last_cov.loc["AAA", "AAA"] == pytest.approx(expected_var, rel=1e-12)
+    assert last_cov.loc["AAA", "BBB"] == pytest.approx(expected_var, rel=1e-12)
+    assert last_corr.loc["AAA", "BBB"] == pytest.approx(1.0, rel=1e-12)
+
+    # Exact non-zero decimal constants must remain zero-variance and NaN correlation.
+    const_returns = pd.DataFrame(
+        {"AAA": [0.1, 0.1, 0.1], "BBB": [-0.05, -0.05, -0.05]},
+        index=pd.date_range("2024-01-01", periods=3, freq="D"),
+    )
+    assert (
+        rolling_correlation(const_returns, rolling_window=3)
+        .loc[const_returns.index[-1]]
+        .isna()
+        .all(axis=None)
+    )

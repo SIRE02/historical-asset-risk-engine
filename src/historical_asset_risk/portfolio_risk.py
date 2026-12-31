@@ -30,6 +30,7 @@ from historical_asset_risk.contracts import (
     PortfolioReturnAlignmentError,
 )
 from historical_asset_risk.estimation import SAMPLE_DDOF, validate_positive_integer
+from historical_asset_risk.market_calendar import MarketCalendar
 
 # Portfolio variance within this magnitude of zero is treated as zero for the
 # division-by-volatility policy and for the non-negativity invariant. It is the
@@ -83,13 +84,17 @@ def simple_return_correlation(matrix: pd.DataFrame) -> pd.DataFrame:
         raise PortfolioCovarianceError(
             "Sample correlation needs at least 2 aligned observations."
         )
+    is_constant = np.ptp(values, axis=0) == 0.0
     standard_deviation = values.std(axis=0, ddof=SAMPLE_DDOF)
     # np.corrcoef divides by a zero standard deviation for a constant series;
-    # surface that as a domain error rather than emitting NaN-laden output.
+    # IEEE-754 mean-centering rounding can leave exact decimal constants like
+    # [0.1, 0.1, 0.1] with std ~ 1e-17, so check zero peak-to-peak explicitly.
     constant = [
         instrument_ids[position]
-        for position, value in enumerate(standard_deviation)
-        if not value > 0.0
+        for position, (const_flag, value) in enumerate(
+            zip(is_constant, standard_deviation, strict=True)
+        )
+        if const_flag or not value > 0.0
     ]
     if constant:
         raise PortfolioCovarianceError(
@@ -122,17 +127,34 @@ def simple_return_summary(matrix: pd.DataFrame) -> pd.DataFrame:
     return summary
 
 
+def _parse_session_bound(value: str | pd.Timestamp, label: str) -> pd.Timestamp:
+    try:
+        parsed = pd.Timestamp(value)
+    except (TypeError, ValueError) as exc:
+        raise PortfolioCovarianceError(
+            f"Requested {label} session {value!r} is not a valid date."
+        ) from exc
+    if pd.isna(parsed) or parsed.tzinfo is not None or parsed != parsed.normalize():
+        raise PortfolioCovarianceError(
+            f"Requested {label} session {value!r} must be a date without a time of day."
+        )
+    return parsed
+
+
 def compound_simple_returns(
     matrix: pd.DataFrame,
     *,
     start: str | pd.Timestamp | None = None,
     end: str | pd.Timestamp | None = None,
+    calendar: MarketCalendar | None = None,
 ) -> pd.Series:
     """Cumulative simple return ``prod(1 + r) - 1`` over an explicit session range.
 
     ``start`` and ``end`` are matched against the matrix session index and are
-    inclusive. This helper feeds historical stress shocks; it is not a weekly
-    research panel.
+    inclusive. Both requested endpoints must exist in ``matrix.index``; supply
+    ``calendar`` to also verify that every intervening session is present.
+    This helper feeds historical stress shocks; it is not a weekly research
+    panel.
     """
     instrument_ids = [str(column) for column in matrix.columns]
     if len(set(instrument_ids)) != len(instrument_ids):
@@ -144,16 +166,35 @@ def compound_simple_returns(
         raise PortfolioReturnAlignmentError(
             "Simple-return observation dates must be valid, unique, and ascending."
         )
+    start_ts = _parse_session_bound(start, "start") if start is not None else None
+    end_ts = _parse_session_bound(end, "end") if end is not None else None
+    if start_ts is not None and end_ts is not None and start_ts > end_ts:
+        raise PortfolioCovarianceError(
+            f"Requested start session {start_ts.date().isoformat()} is after "
+            f"end session {end_ts.date().isoformat()}."
+        )
+    if start_ts is not None and start_ts not in index:
+        raise PortfolioCovarianceError(
+            f"Requested start session {start_ts.date().isoformat()} is absent "
+            "from the simple-return index."
+        )
+    if end_ts is not None and end_ts not in index:
+        raise PortfolioCovarianceError(
+            f"Requested end session {end_ts.date().isoformat()} is absent "
+            "from the simple-return index."
+        )
     selected = matrix.copy()
     selected.index = index
-    if start is not None:
-        selected = selected.loc[selected.index >= pd.Timestamp(start)]
-    if end is not None:
-        selected = selected.loc[selected.index <= pd.Timestamp(end)]
+    if start_ts is not None:
+        selected = selected.loc[selected.index >= start_ts]
+    if end_ts is not None:
+        selected = selected.loc[selected.index <= end_ts]
     if selected.empty:
         raise PortfolioCovarianceError(
             "No aligned simple-return observations fall in the requested session range."
         )
+    if calendar is not None:
+        calendar.require_consecutive_sessions(selected.index)
     values = selected.to_numpy(dtype=float)
     if not np.isfinite(values).all():
         raise PortfolioCovarianceError(
@@ -243,10 +284,8 @@ def _require_covariance_matrix(sigma: np.ndarray) -> None:
     """
     if sigma.size == 0:
         return
-    tolerance = max(
-        VARIANCE_ZERO_TOLERANCE,
-        VARIANCE_RELATIVE_TOLERANCE * float(np.abs(sigma).max()),
-    )
+    max_abs = float(np.abs(sigma).max())
+    tolerance = VARIANCE_RELATIVE_TOLERANCE * max_abs if max_abs > 0.0 else 0.0
     if float(np.abs(sigma - sigma.T).max()) > tolerance:
         raise PortfolioCovarianceError("The covariance matrix is not symmetric.")
     minimum = float(np.linalg.eigvalsh(sigma).min())
@@ -259,7 +298,7 @@ def _require_covariance_matrix(sigma: np.ndarray) -> None:
 
 def _variance_tolerance(vector: np.ndarray, sigma: np.ndarray) -> float:
     scale = float(np.abs(vector) @ np.abs(sigma) @ np.abs(vector))
-    return max(VARIANCE_ZERO_TOLERANCE, VARIANCE_RELATIVE_TOLERANCE * scale)
+    return VARIANCE_RELATIVE_TOLERANCE * scale if scale > 0.0 else 0.0
 
 
 def portfolio_risk_from_covariance(

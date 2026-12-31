@@ -340,3 +340,68 @@ def test_pnl_alignment_normalizes_tickers_and_rejects_bad_indices_and_non_finite
             aligned,
             next_session=calendar.next_session,
         )
+
+
+def test_proxy_exposure_snapshot_copies_and_freezes_mutable_mapping() -> None:
+    aligned = align_portfolio_simple_returns(
+        SIMPLE_RETURNS,
+        INSTRUMENTS,
+        held_instrument_ids=["US_SPY", "US_QQQ"],
+        price_index=PRICE_INDEX,
+        market_calendar_id="XNYS",
+        data_snapshot_id="data_test",
+    )
+    calendar = resolve_market_calendar("XNYS")
+    running_exposures = {"US_SPY": 1000.0}
+    day1 = _proxy_snapshot("2024-01-02", running_exposures)
+    running_exposures["US_SPY"] = -500.0
+    day2 = _proxy_snapshot("2024-01-03", running_exposures)
+
+    with pytest.raises(TypeError):
+        day1.currency_exposures["US_SPY"] = 0.0  # type: ignore[index]
+
+    result = proxy_realized_pnl(
+        [day1, day2], aligned, next_session=calendar.next_session
+    )
+    by_date = result.set_index("as_of_date")
+    assert by_date.loc["2024-01-02", "proxy_realized_pnl"] == pytest.approx(100.0)
+    assert by_date.loc["2024-01-03", "proxy_realized_pnl"] == pytest.approx(-50.0)
+
+
+def test_proxy_realized_pnl_rejects_mixed_portfolio_ids_and_calendar_mismatch() -> None:
+    from historical_asset_risk.contracts import PortfolioCalendarError
+
+    aligned = align_portfolio_simple_returns(
+        SIMPLE_RETURNS,
+        INSTRUMENTS,
+        held_instrument_ids=["US_SPY"],
+        price_index=PRICE_INDEX,
+        market_calendar_id="XNYS",
+        data_snapshot_id="data_test",
+    )
+    calendar = resolve_market_calendar("XNYS")
+    other_book = ProxyExposureSnapshot(
+        portfolio_snapshot_id="snap-other",
+        portfolio_id="portfolio-2",
+        exposure_snapshot_id="exp-other",
+        as_of_date=date(2024, 1, 3),
+        market_calendar_id="XNYS",
+        currency_exposures={"US_SPY": 1000.0},
+    )
+    with pytest.raises(PortfolioReturnAlignmentError, match="single portfolio_id"):
+        proxy_realized_pnl(
+            [_proxy_snapshot("2024-01-02", {"US_SPY": 1000.0}), other_book],
+            aligned,
+            next_session=calendar.next_session,
+        )
+
+    other_cal = ProxyExposureSnapshot(
+        portfolio_snapshot_id="snap-cal",
+        portfolio_id="portfolio-1",
+        exposure_snapshot_id="exp-cal",
+        as_of_date=date(2024, 1, 2),
+        market_calendar_id="XETR",
+        currency_exposures={"US_SPY": 1000.0},
+    )
+    with pytest.raises(PortfolioCalendarError, match="market_calendar_id"):
+        proxy_realized_pnl([other_cal], aligned, next_session=calendar.next_session)

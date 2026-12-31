@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import csv
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
@@ -165,6 +166,26 @@ class CSVProvider:
         if config.csv_path is None:  # guarded by AnalysisConfig; defensive for callers
             raise MarketDataError("CSV input requires csv_path.")
         path = Path(config.csv_path)
+        try:
+            with path.open("r", encoding="utf-8", newline="") as handle:
+                header = next(csv.reader(handle), None)
+        except (OSError, UnicodeDecodeError, csv.Error) as exc:
+            raise MarketDataError(
+                f"Could not read CSV market data from {path}: {exc}"
+            ) from exc
+        if not header:
+            raise MarketDataError(
+                f"Could not read CSV market data from {path}: CSV file is empty."
+            )
+        duplicate_canonical = sorted(
+            column for column in CANONICAL_COLUMNS if header.count(column) > 1
+        )
+        if duplicate_canonical:
+            raise MarketDataError(
+                f"CSV input {path} has duplicate canonical column header(s): "
+                + ", ".join(duplicate_canonical)
+                + "."
+            )
         try:
             raw = pd.read_csv(
                 path,

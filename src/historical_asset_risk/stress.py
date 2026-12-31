@@ -31,6 +31,7 @@ from historical_asset_risk.contracts import (
     STRESS_CATALOG_SCHEMA_ID,
     STRESS_SCENARIO_SCHEMA_VERSION,
 )
+from historical_asset_risk.market_calendar import MarketCalendar
 from historical_asset_risk.portfolio_risk import compound_simple_returns
 
 _SCENARIO_KINDS = frozenset({"historical", "hypothetical"})
@@ -61,6 +62,84 @@ class StressScenario:
     content_hash: str
     session_start: str | None = None
     session_end: str | None = None
+
+    def __post_init__(self) -> None:
+        _validate_stress_scenario(self)
+
+
+def _validate_stress_scenario(scenario: StressScenario) -> dict[str, float]:
+    """Validate scenario metadata, shock invariants, and content hash."""
+    scenario_id = (
+        scenario.scenario_id.strip() if isinstance(scenario.scenario_id, str) else ""
+    )
+    scenario_version = (
+        scenario.scenario_version.strip()
+        if isinstance(scenario.scenario_version, str)
+        else ""
+    )
+    if not scenario_id or not scenario_version:
+        raise StressScenarioError(
+            "Every scenario needs a scenario_id and scenario_version."
+        )
+    kind = scenario.kind.strip().lower() if isinstance(scenario.kind, str) else ""
+    if kind not in _SCENARIO_KINDS:
+        raise StressScenarioError(
+            f"Scenario {scenario_id!r} kind must be 'historical' or 'hypothetical'."
+        )
+    _parse_session_range(
+        {"session_start": scenario.session_start, "session_end": scenario.session_end},
+        scenario_id,
+        kind,
+    )
+    if not scenario.shocks:
+        raise StressScenarioError(
+            f"Scenario {scenario_id!r} must list at least one shock."
+        )
+    shock_by_id: dict[str, float] = {}
+    for shock in scenario.shocks:
+        instrument_id = (
+            shock.instrument_id.strip() if isinstance(shock.instrument_id, str) else ""
+        )
+        if not instrument_id or instrument_id != shock.instrument_id:
+            raise StressScenarioError(
+                f"Scenario {scenario_id!r} has a shock with an invalid instrument_id."
+            )
+        if instrument_id in shock_by_id:
+            raise StressScenarioError(
+                f"Scenario {scenario_id!r} shocks {instrument_id!r} more than once."
+            )
+        shock_value = _normalized_shock_float(
+            shock.simple_return_shock, scenario_id, instrument_id
+        )
+        if shock_value < -1.0:
+            raise StressScenarioError(
+                f"Scenario {scenario_id!r} shock for {instrument_id!r} is "
+                f"{shock_value!r}; a simple return cannot fall below -1."
+            )
+        shock_by_id[instrument_id] = shock_value
+    declared_hash = (
+        scenario.content_hash.strip() if isinstance(scenario.content_hash, str) else ""
+    )
+    if not declared_hash:
+        raise StressScenarioError(f"Scenario {scenario_id!r} is missing content_hash.")
+    payload = canonical_scenario_payload(
+        scenario_id=scenario.scenario_id,
+        scenario_version=scenario.scenario_version,
+        name=scenario.name,
+        kind=scenario.kind,
+        description=scenario.description,
+        shocks=scenario.shocks,
+        session_start=scenario.session_start,
+        session_end=scenario.session_end,
+    )
+    expected_hash = scenario_content_hash(payload)
+    if declared_hash != expected_hash:
+        raise StressScenarioError(
+            f"Scenario {scenario_id!r} version {scenario_version!r} content "
+            f"hash does not match its declared identity ({declared_hash} != "
+            f"{expected_hash})."
+        )
+    return shock_by_id
 
 
 def canonical_scenario_payload(
@@ -327,10 +406,11 @@ def historical_shock_vector(
     *,
     session_start: str | pd.Timestamp,
     session_end: str | pd.Timestamp,
+    calendar: MarketCalendar | None = None,
 ) -> dict[str, float]:
     """Compounded ``product(1 + r) - 1`` shock per instrument over a session range."""
     compounded = compound_simple_returns(
-        simple_returns, start=session_start, end=session_end
+        simple_returns, start=session_start, end=session_end, calendar=calendar
     )
     return {str(key): float(value) for key, value in compounded.items()}
 
@@ -371,10 +451,25 @@ def apply_stress(
     instruments the book does not hold contribute zero and are retained for
     audit.
     """
-    shock_by_id = {
-        shock.instrument_id: shock.simple_return_shock for shock in scenario.shocks
-    }
-    exposures = {str(key): float(value) for key, value in currency_exposures.items()}
+    shock_by_id = _validate_stress_scenario(scenario)
+    exposures: dict[str, float] = {}
+    for key, raw_value in currency_exposures.items():
+        instrument_id = str(key)
+        if isinstance(raw_value, bool):
+            raise StressScenarioError(
+                f"Currency exposure for {instrument_id!r} is not a finite number."
+            )
+        try:
+            exposure = float(raw_value)
+        except (TypeError, ValueError) as exc:
+            raise StressScenarioError(
+                f"Currency exposure for {instrument_id!r} is not a finite number."
+            ) from exc
+        if not math.isfinite(exposure):
+            raise StressScenarioError(
+                f"Currency exposure for {instrument_id!r} is not finite."
+            )
+        exposures[instrument_id] = exposure
     missing = sorted(
         instrument_id for instrument_id in exposures if instrument_id not in shock_by_id
     )
@@ -384,11 +479,6 @@ def apply_stress(
             + ", ".join(missing)
             + "."
         )
-    for instrument_id, exposure in exposures.items():
-        if not math.isfinite(exposure):
-            raise StressScenarioError(
-                f"Currency exposure for {instrument_id!r} is not finite."
-            )
 
     contributions: list[StressContribution] = []
     for instrument_id in sorted(set(exposures) | set(shock_by_id)):

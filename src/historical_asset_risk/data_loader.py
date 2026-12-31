@@ -32,6 +32,13 @@ def price_content_hash(prices: pd.DataFrame) -> str:
     round-trip float text), so it does not depend on the platform that wrote
     ``adjusted_prices.csv``.
     """
+    if isinstance(prices.index, pd.DatetimeIndex):
+        if prices.index.tz is not None:
+            raise ValueError("Price dates must be timezone-naive session dates.")
+        if (prices.index != prices.index.normalize()).any():
+            raise ValueError(
+                "Price dates must be end-of-day session dates without a time of day."
+            )
     canonical = prices.to_csv(
         index_label="date", date_format="%Y-%m-%d", lineterminator="\n"
     )

@@ -4,6 +4,55 @@ All notable changes to `historical-asset-risk-engine`. The project uses
 semantic versioning; while the version is `0.x`, minor bumps may add contracts
 but do not change the meaning of a frozen consumer artifact.
 
+## 0.3.1
+
+Correctness, numerical-stability, and validation hardening. All five frozen
+`v0.1.1` consumer contracts keep their schema ids, `"1.experimental"` version,
+units, and required columns/keys. Some previously accepted invalid inputs
+(pre-close timestamps, cross-book/currency exposure histories, same-directory
+CSV replays, and unvalidated direct stress scenarios) are now refused.
+
+### Fixed
+
+- **CLI replay & input-output safety:** `run_analysis` refuses to run when any
+  configured input path sits inside `output_dir` under an engine-managed
+  artifact filename, preventing CSV replays from deleting
+  `acquired_adjusted_prices.csv` or overwriting active inputs; updated
+  `config.example.toml` replay guidance to use a separate output folder.
+- **Artifact loader & CSV provider integrity:** `load_artifact` now preserves
+  text/identifier columns verbatim (`"NA"`, leading-zero, and all-digit IDs)
+  without NA coercion or numeric dtype inference, validates timezone-naive
+  unique ascending session dates on price/return CSVs (and rejects intraday
+  dates in `price_content_hash`), and verifies `data_snapshot_id` against the
+  manifest on tables carrying it. `CSVProvider` now rejects duplicate canonical
+  column headers (`date`, `ticker`, `adjusted_close`).
+- **Session close cutoff & exposure-history consistency:** `MarketCalendar`
+  adds `session_close_time` (`16:00` regular / `13:00` scheduled early closes
+  in `America/New_York`) and `validate_portfolio_snapshot` rejects pre-close
+  `as_of_timestamp` and `valuation_price_timestamp` values. The CLI exposure-
+  history loader enforces matching `portfolio_id`, `base_currency`,
+  `market_calendar_id`, and `market_timezone` against the primary book, and
+  `proxy_realized_pnl` / analytics orchestrators enforce single `portfolio_id`
+  and matching `market_calendar_id`.
+- **Immutability, stress, compounding & tail-analytics guards:**
+  `ProxyExposureSnapshot` defensively copies and freezes `currency_exposures`
+  in `MappingProxyType`. `StressScenario` and `apply_stress` enforce shock
+  uniqueness, finiteness, `>= -1` bounds, session-range rules, non-boolean
+  finite exposures, and `content_hash` verification. `compound_simple_returns`
+  and `historical_shock_vector` require explicit `start`/`end` endpoints in the
+  return index and accept an optional `calendar` to verify consecutive
+  sessions. `compute_tail_analytics` validates `window >= 2` and rejects
+  duplicate `as_of_date` snapshots.
+- **Numerical edge cases:** `simple_return_correlation` and
+  `visualizations._standardized` explicitly detect zero peak-to-peak constant
+  decimal series (`[0.1, 0.1, 0.1]`); `portfolio_risk_from_covariance` uses
+  pure relative variance/symmetry tolerances instead of an unscaled `1e-18`
+  floor; `summarize_returns` computes scale-invariant skewness/excess kurtosis
+  (fixing `pandas==2.3.3` small-return zeroing) and labels quantile columns
+  with round-trip float `repr` to prevent collisions; static and rolling
+  covariance/correlation use centered window deviations to prevent catastrophic
+  cancellation on `pandas==2.3.3`.
+
 ## 0.3.0
 
 Return-shape charts, PEP 561 typing support, CSV/manifest polish, and broad

@@ -23,6 +23,8 @@ from historical_asset_risk.contracts import (
     RISK_REALIZATION_CALCULATION_VERSION,
     RISK_REALIZATIONS_COLUMNS,
     Instrument,
+    PortfolioCalendarError,
+    PortfolioIdentifierError,
     PortfolioValuation,
 )
 from historical_asset_risk.estimation import SAMPLE_DDOF
@@ -85,6 +87,7 @@ def _proxy_realized_artifacts(
     simple_returns: pd.DataFrame,
     price_index: pd.DatetimeIndex,
     *,
+    portfolio_id: str,
     market_calendar_id: str,
     data_snapshot_id: str,
 ) -> dict[str, Any]:
@@ -101,6 +104,19 @@ def _proxy_realized_artifacts(
                 "notes": _REALIZATION_NOTE,
             },
         }
+    for snapshot in exposure_history:
+        if snapshot.portfolio_id != portfolio_id:
+            raise PortfolioIdentifierError(
+                f"Exposure-history snapshot {snapshot.portfolio_snapshot_id!r} "
+                f"belongs to portfolio_id {snapshot.portfolio_id!r}, "
+                f"expected primary portfolio_id {portfolio_id!r}."
+            )
+        if snapshot.market_calendar_id != market_calendar_id:
+            raise PortfolioCalendarError(
+                f"Exposure-history snapshot {snapshot.portfolio_snapshot_id!r} "
+                f"uses market_calendar_id {snapshot.market_calendar_id!r}, "
+                f"expected primary market_calendar_id {market_calendar_id!r}."
+            )
 
     history_ids = sorted(
         {
@@ -334,6 +350,7 @@ def compute_portfolio_analytics(
         registry_instruments or snapshot.instruments,
         simple_returns,
         price_index,
+        portfolio_id=cash.portfolio_id,
         market_calendar_id=cash.market_calendar_id,
         data_snapshot_id=data_snapshot_id,
     )
